@@ -110,4 +110,35 @@ describe("ContextService", () => {
     expect(bundle.text).toBe("")
     expect(bundle.items).toHaveLength(0)
   })
+
+  it("English stopwords alone do not surface unrelated memories", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "error",
+      content: "failed with ConnectionResetError because the warehouse endpoint restarted",
+    })
+    // every content token here is a stopword for this memory except none:
+    // previously "the" trigram-matched everything and produced false positives
+    const noise = p.search.search({
+      query: "what are the quoting conventions",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(noise).toHaveLength(0)
+    // real terms still find the memory
+    const real = p.search.search({
+      query: "warehouse endpoint restarted",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(real).toHaveLength(1)
+    // stopword-heavy natural query still retrieves via content terms
+    const natural = p.search.search({
+      query: "why did the connection fail with an error",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(natural.length).toBeGreaterThan(0)
+  })
 })

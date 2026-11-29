@@ -75,7 +75,7 @@ export const toolEventExtractor: Extractor = (episode) => {
     out.push({
       ...base,
       type: "error",
-      content: `Tool ${meta.tool ?? "?"} failed: ${meta.error}`,
+      content: `${meta.tool ?? "tool"} failed: ${meta.error}`,
       tags: ["auto:error"],
       importance: 0.6,
     })
@@ -129,6 +129,34 @@ export const errorExtractor: Extractor = (episode) => {
   return out
 }
 
+/** message: preference/instruction statements worth obeying long-term. */
+const PREFERENCE_PATTERN =
+  /(?<rule>(?:请)?(?:始终|总是|一直保持|以后都要|不要(?:再)?|别|避免|必须|禁止|优先)[^\n。；;]{2,200}|(?:always|never|prefer(?:red)?|avoid|must not|do not|don'?t|keep using|stick to)\b[^\n.;]{2,200})/gi
+
+export const preferenceExtractor: Extractor = (episode) => {
+  if (episode.kind !== "message") return []
+  const out: SaveMemoryInput[] = []
+  PREFERENCE_PATTERN.lastIndex = 0
+  let match = PREFERENCE_PATTERN.exec(episode.content)
+  while (match !== null) {
+    const rule = match.groups?.rule?.trim()
+    if (rule && rule.length >= 4) {
+      out.push({
+        namespace: episode.namespace,
+        type: "preference",
+        content: rule,
+        summary: rule.slice(0, 80),
+        tags: ["auto:preference"],
+        importance: 0.65,
+        sourceEpisodeId: episode.id,
+        metadata: { sessionId: episode.sessionId },
+      })
+    }
+    match = PREFERENCE_PATTERN.exec(episode.content)
+  }
+  return out
+}
+
 /** compaction_snapshot: index the snapshot as a context memory. */
 export const compactionExtractor: Extractor = (episode) => {
   if (episode.kind !== "compaction_snapshot") return []
@@ -152,6 +180,7 @@ export const compactionExtractor: Extractor = (episode) => {
 export const DEFAULT_EXTRACTORS: Extractor[] = [
   toolEventExtractor,
   decisionExtractor,
+  preferenceExtractor,
   errorExtractor,
   compactionExtractor,
 ]

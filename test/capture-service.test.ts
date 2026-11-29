@@ -94,6 +94,29 @@ describe("CaptureService", () => {
     expect(result.episode.content).toContain("公开内容")
   })
 
+  it("extracts preferences from messages (zh + en)", () => {
+    const p = makeGeoplana()
+    const zh = p.capture.capture({
+      namespace: "session:s1",
+      kind: "message",
+      content: "user: 请始终使用单引号，不要用双引号",
+      metadata: {},
+    })!
+    const zhPrefs = zh.extracted.filter((m) => m.type === "preference")
+    expect(zhPrefs.length).toBeGreaterThan(0)
+    expect(zhPrefs[0]!.content).toContain("单引号")
+
+    const en = p.capture.capture({
+      namespace: "session:s1",
+      kind: "message",
+      content: "user: always run the full test gate before pushing",
+      metadata: {},
+    })!
+    const enPrefs = en.extracted.filter((m) => m.type === "preference")
+    expect(enPrefs.length).toBeGreaterThan(0)
+    expect(enPrefs[0]!.content).toContain("always run the full test gate")
+  })
+
   it("merges repeated runs of the same logical command (volatile args collapse)", () => {
     const p = makeGeoplana()
     const run = (command: string) =>
