@@ -256,24 +256,6 @@ const stats = defineCommand({
     }),
 })
 
-const bench = defineCommand({
-  meta: {
-    name: "bench",
-    description:
-      "Run the bundled search-quality benchmark on a fresh in-memory store (Recall@k, MRR; baseline vs intent boost)",
-  },
-  run: async () => {
-    const { runBench } = await import("../core/bench.js")
-    const { createMemoryStorage } = await import("../storage/index.js")
-    const storage = createMemoryStorage()
-    try {
-      print(runBench(storage))
-    } finally {
-      storage.close()
-    }
-  },
-})
-
 const doctor = defineCommand({
   meta: {
     name: "doctor",
@@ -518,7 +500,6 @@ const main = defineCommand({
     import: importCmd,
     mcp,
     stats,
-    bench,
     gc,
     doctor,
     hook,

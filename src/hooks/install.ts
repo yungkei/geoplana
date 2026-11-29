@@ -28,7 +28,7 @@ This environment uses geoplana for persistent memory (MCP server: \`geoplana\`).
 - BEFORE making architectural/tooling decisions, call \`memory_search\` to check for prior decisions and preferences.
 - WHEN the user makes a decision, states a preference, or corrects a mistake, call \`memory_save\`.
 - If \`memory_save\` returns \`conflicts\`, present them to the user and let them decide; then call \`memory_resolve\` with their choice (keep-new / keep-old / keep-both).
-- For search-quality or latency tuning, call \`memory_bench\` (Recall@k, MRR) or \`memory_stats\` with perf=true (latency percentiles).
+- For storage usage and latency percentiles, call \`memory_stats\` with perf=true.
 - Wrap anything private in \`<private>...</private>\` — it is never stored.
 <!-- geoplana:end -->`
 

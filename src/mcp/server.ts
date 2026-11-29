@@ -151,26 +151,6 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     },
   )
 
-  server.registerTool(
-    "memory_bench",
-    {
-      description:
-        "Run the bundled search-quality benchmark on a fresh in-memory store " +
-        "(Recall@k, MRR; baseline vs intent boost). Does not touch live data.",
-      inputSchema: {},
-    },
-    async () => {
-      const { runBench } = await import("../core/bench.js")
-      const { createMemoryStorage } = await import("../storage/index.js")
-      const storage = createMemoryStorage()
-      try {
-        return json(runBench(storage))
-      } finally {
-        storage.close()
-      }
-    },
-  )
-
   return server
 }
 

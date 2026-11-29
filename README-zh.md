@@ -48,7 +48,7 @@
 - **生命周期管理**：热/温/冷三层留存（gzip 压缩 + 归档导出），存储配额，遗忘曲线淘汰
 - **使用保障**：`geoplana setup` 向 agent 指令文件（AGENTS.md / CLAUDE.md）写入记忆协议，告诉它何时检索、何时保存、冲突如何处理
 - **冲突决策**：`memory_save` 发现相似记忆时返回 `conflicts` 而非静默覆盖；agent 向用户确认后调用 `memory_resolve`（keep-new / keep-old / keep-both）
-- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats` / `memory_bench`
+- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats`
 
 ## 安装
 
@@ -114,7 +114,6 @@ geoplana import backup.jsonl.gz                        # 已存在的 id 自动�
 
 geoplana stats            # 存储用量
 geoplana stats --perf     # 另附 hook/search/capture 各事件的延迟分位数（p50/p95/p99）
-geoplana bench            # 搜索质量评测：Recall@k + MRR，基线 vs 意图加权对比
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server

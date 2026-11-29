@@ -48,7 +48,7 @@ When a long coding session hits the context limit, agents compact history into a
 - **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction
 - **Usage assurance**: `geoplana setup` writes a memory protocol into the agent's instructions file (AGENTS.md / CLAUDE.md) telling it when to search, when to save, and how to handle conflicts
 - **Conflict resolution**: `memory_save` returns similar existing memories as `conflicts` instead of silently overwriting; the agent asks the user, then calls `memory_resolve` (keep-new / keep-old / keep-both)
-- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats` / `memory_bench`
+- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats`
 
 ## Install
 
@@ -114,7 +114,6 @@ geoplana import backup.jsonl.gz                        # existing ids are skippe
 
 geoplana stats            # storage usage
 geoplana stats --perf     # plus latency percentiles (p50/p95/p99) per hook/search/capture event
-geoplana bench            # search-quality benchmark: Recall@k + MRR, baseline vs intent boost
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio

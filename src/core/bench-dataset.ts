@@ -5,8 +5,9 @@ import type { MemoryType } from "../types.js"
 //
 // Neutral fixture: generic software-project scenarios, no personal data, no
 // fixture depends on any real installation. English entries plus a few
-// Chinese entries to exercise the multilingual FTS path. `geoplana bench`
-// seeds these memories into a fresh in-memory store and scores the queries.
+// Chinese entries to exercise the multilingual FTS path. `runBench` (see
+// test/bench.test.ts) seeds these memories into a fresh in-memory store and
+// scores the queries — a dev-side regression gate, not a shipped command.
 // ---------------------------------------------------------------------------
 
 export interface BenchMemory {

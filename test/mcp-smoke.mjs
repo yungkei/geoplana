@@ -30,8 +30,8 @@ const call = async (tool, args) => {
 
 const tools = await client.listTools()
 check(
-  "11 tools registered",
-  tools.tools.length === 11 &&
+  "10 tools registered",
+  tools.tools.length === 10 &&
     tools.tools.every((t) => t.name.startsWith("memory_")),
 )
 
@@ -74,14 +74,6 @@ const stats = await call("memory_stats", { perf: true, days: 30 })
 check(
   "stats reports storage and perf array",
   typeof stats.memories === "number" && Array.isArray(stats.perf),
-)
-
-const bench = await call("memory_bench", {})
-check(
-  "bench returns both modes with mrr",
-  bench.dataset.cases > 0 &&
-    typeof bench.baseline.mrr === "number" &&
-    typeof bench.intent.mrr === "number",
 )
 
 await client.close()
