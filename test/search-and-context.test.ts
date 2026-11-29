@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest"
+import { Geoplana } from "../src/core/geoplana.js"
+import { openMemoryDatabase } from "../src/storage/database.js"
+import { SqliteStorage } from "../src/storage/sqlite-storage.js"
+
+function makeGeoplana(): Geoplana {
+  return new Geoplana(new SqliteStorage(openMemoryDatabase()))
+}
+
+describe("SearchService", () => {
+  it("finds CJK content via trigram FTS", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "日志方案最终确定为结构化输出，理由是检索最方便",
+    })
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "前端框架使用 Svelte 5",
+    })
+    const hits = p.search.search({ query: "日志方案 结构化", includeEpisodes: false })
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits[0]!.memory!.content).toContain("结构化")
+  })
+
+  it("searches both layers and marks the source layer", () => {
+    const p = makeGeoplana()
+    p.capture.capture({
+      namespace: "session:s1",
+      kind: "message",
+      content: "user: 关于向量数据库的讨论记录在这里",
+      metadata: {},
+      extract: false,
+    })
+    const hits = p.search.search({ query: "向量数据库" })
+    expect(hits.some((h) => h.layer === "episode")).toBe(true)
+  })
+
+  it("respects namespace filters", () => {
+    const p = makeGeoplana()
+    p.memories.save({ namespace: "project:/a", type: "fact", content: "项目甲的技术栈说明文档" })
+    p.memories.save({ namespace: "project:/b", type: "fact", content: "项目乙的技术栈说明文档" })
+    const hits = p.search.search({
+      query: "技术栈",
+      namespaces: ["project:/a"],
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(1)
+    expect(hits[0]!.memory!.namespace).toBe("project:/a")
+  })
+
+  it("excludes superseded memories by default", () => {
+    const p = makeGeoplana()
+    const old = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "旧方案使用文件存储配置",
+    })
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "新方案改为环境变量配置",
+      supersedes: old.memory.id,
+    })
+    const hits = p.search.search({ query: "文件存储", includeEpisodes: false })
+    expect(hits.map((h) => h.id)).not.toContain(old.memory.id)
+    const withOld = p.search.search({
+      query: "文件存储",
+      includeEpisodes: false,
+      includeSuperseded: true,
+    })
+    expect(withOld.map((h) => h.id)).toContain(old.memory.id)
+  })
+})
+
+describe("ContextService", () => {
+  it("builds a bundle with pinned memories and recent decisions", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "instruction",
+      content: "接口必须使用 JSON 返回",
+      pinned: true,
+      importance: 0.9,
+    })
+    p.memories.save({
+      namespace: "project:/repo",
+      type: "decision",
+      content: "选择了 Valkey 作为缓存",
+      importance: 0.8,
+    })
+    p.memories.save({
+      namespace: "project:/repo",
+      type: "fact",
+      content: "无关紧要的一条记录",
+      importance: 0.1,
+    })
+    const bundle = p.context.build({ namespaces: ["global", "project:/repo"] })
+    expect(bundle.text).toContain("geoplana-memory")
+    expect(bundle.text).toContain("接口必须使用 JSON 返回")
+    expect(bundle.text).toContain("Valkey")
+    expect(bundle.text).not.toContain("无关紧要")
+  })
+
+  it("returns empty text when nothing is stored", () => {
+    const p = makeGeoplana()
+    const bundle = p.context.build({ namespaces: ["global"] })
+    expect(bundle.text).toBe("")
+    expect(bundle.items).toHaveLength(0)
+  })
+})

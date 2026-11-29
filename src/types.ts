@@ -1,0 +1,174 @@
+import { z } from "zod"
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+export const MEMORY_TYPES = [
+  "fact",
+  "preference",
+  "decision",
+  "context",
+  "instruction",
+  "error",
+] as const
+export const MemoryTypeSchema = z.enum(MEMORY_TYPES)
+export type MemoryType = z.infer<typeof MemoryTypeSchema>
+
+export const EPISODE_KINDS = ["message", "tool_event", "compaction_snapshot", "note"] as const
+export const EpisodeKindSchema = z.enum(EPISODE_KINDS)
+export type EpisodeKind = z.infer<typeof EpisodeKindSchema>
+
+// ---------------------------------------------------------------------------
+// Entities
+// ---------------------------------------------------------------------------
+
+export interface Memory {
+  id: string
+  namespace: string
+  type: MemoryType
+  content: string
+  summary: string | null
+  tags: string[]
+  metadata: Record<string, unknown>
+  importance: number
+  pinned: boolean
+  supersededBy: string | null
+  sourceEpisodeId: string | null
+  contentHash: string
+  accessCount: number
+  createdAt: number
+  updatedAt: number
+  lastAccessedAt: number | null
+}
+
+export interface Episode {
+  id: string
+  namespace: string
+  sessionId: string | null
+  kind: EpisodeKind
+  content: string
+  metadata: Record<string, unknown>
+  contentHash: string
+  createdAt: number
+  /** warm-tier: content stored gzipped, FTS row removed */
+  compressed: boolean
+  /** short excerpt kept for browsing compressed episodes */
+  digest: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Inputs (zod-validated at every interface boundary: MCP / HTTP / CLI)
+// ---------------------------------------------------------------------------
+
+export const SaveMemoryInputSchema = z.object({
+  namespace: z.string().min(1),
+  type: MemoryTypeSchema,
+  content: z.string().min(1),
+  summary: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  metadata: z.record(z.unknown()).default({}),
+  importance: z.number().min(0).max(1).default(0.5),
+  pinned: z.boolean().default(false),
+  supersedes: z.string().optional().describe("id of an existing memory this one replaces"),
+  sourceEpisodeId: z.string().optional(),
+})
+export type SaveMemoryInput = z.input<typeof SaveMemoryInputSchema>
+
+export const UpdateMemoryInputSchema = z.object({
+  content: z.string().min(1).optional(),
+  summary: z.string().nullable().optional(),
+  type: MemoryTypeSchema.optional(),
+  tags: z.array(z.string()).optional(),
+  metadata: z.record(z.unknown()).optional(),
+  importance: z.number().min(0).max(1).optional(),
+  pinned: z.boolean().optional(),
+})
+export type UpdateMemoryInput = z.input<typeof UpdateMemoryInputSchema>
+
+export const SearchInputSchema = z.object({
+  query: z.string().min(1),
+  namespaces: z.array(z.string()).optional().describe("filter to these namespaces; omitted = all"),
+  types: z.array(MemoryTypeSchema).optional(),
+  tags: z.array(z.string()).optional(),
+  /** soft-relevant memory types: boosted in ranking, never filtered out */
+  boostTypes: z.array(MemoryTypeSchema).optional(),
+  limit: z.number().int().min(1).max(100).default(10),
+  includeEpisodes: z.boolean().default(true),
+  includeSuperseded: z.boolean().default(false),
+})
+export type SearchInput = z.input<typeof SearchInputSchema>
+
+export const CaptureInputSchema = z.object({
+  namespace: z.string().min(1),
+  sessionId: z.string().optional(),
+  kind: EpisodeKindSchema,
+  content: z.string().min(1),
+  metadata: z.record(z.unknown()).default({}),
+  extract: z.boolean().default(true).describe("run structured extraction into memories"),
+})
+export type CaptureInput = z.input<typeof CaptureInputSchema>
+
+export const ContextInputSchema = z.object({
+  namespaces: z.array(z.string()).min(1).describe("e.g. ['global', 'project:/repo']"),
+  maxItems: z.number().int().min(1).max(100).default(20),
+  includePinned: z.boolean().default(true),
+  includeRecent: z.boolean().default(true),
+})
+export type ContextInput = z.input<typeof ContextInputSchema>
+
+// ---------------------------------------------------------------------------
+// Outputs
+// ---------------------------------------------------------------------------
+
+export interface SearchHit {
+  layer: "memory" | "episode"
+  id: string
+  /** higher is better */
+  score: number
+  snippet: string
+  memory?: Memory
+  episode?: Episode
+  /** ids of co-surfacing memories that look conflicting (read-time annotation) */
+  possibleConflictWith?: string[]
+}
+
+export interface ContextBundle {
+  text: string
+  items: Array<{
+    id: string
+    type: MemoryType
+    summary: string
+    possibleConflictWith?: string[]
+  }>
+}
+
+export interface CaptureResult {
+  episode: Episode
+  deduplicated: boolean
+  extracted: Memory[]
+}
+
+// ---------------------------------------------------------------------------
+// Conflict detection & resolution
+// ---------------------------------------------------------------------------
+
+export interface ConflictCandidate {
+  id: string
+  type: MemoryType
+  summary: string
+  content: string
+  importance: number
+  createdAt: number
+}
+
+export const ResolveConflictInputSchema = z.object({
+  newId: z.string().describe("the newly saved memory"),
+  oldId: z.string().describe("the conflicting existing memory"),
+  action: z
+    .enum(["keep-new", "keep-old", "keep-both"])
+    .describe(
+      "keep-new: supersede the old one; keep-old: delete the new one; keep-both: leave both active",
+    ),
+})
+export type ResolveConflictInput = z.input<typeof ResolveConflictInputSchema>

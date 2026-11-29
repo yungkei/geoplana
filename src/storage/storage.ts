@@ -1,0 +1,89 @@
+import type { Episode, EpisodeKind, Memory, MemoryType, UpdateMemoryInput } from "../types.js"
+
+export interface MemoryFilter {
+  namespaces?: string[]
+  types?: MemoryType[]
+  includeSuperseded?: boolean
+  pinnedOnly?: boolean
+  limit?: number
+  offset?: number
+}
+
+export interface EpisodeFilter {
+  namespaces?: string[]
+  sessionId?: string
+  kind?: EpisodeKind
+  limit?: number
+}
+
+/** candidate ids ordered best-first, with the engine's raw rank */
+export interface SearchRow {
+  id: string
+  rank: number
+}
+
+export interface TableCounts {
+  memories: number
+  episodes: number
+  compressedEpisodes: number
+}
+
+export interface MigrationRecord {
+  version: number
+  appliedAt: number
+  appVersion: string | null
+}
+
+/**
+ * Storage abstraction. Every core service depends only on this interface,
+ * so the underlying engine (SQLite today) can later be swapped for a
+ * higher-performance store (e.g. an embedded KV + vector engine, or a
+ * client-server database) without touching business logic.
+ *
+ * Semantics that implementations MUST preserve:
+ *  - ids are opaque strings; ordering contracts of list/search methods hold
+ *  - search* methods return best-first candidates with an engine rank
+ *  - markEpisodeCompressed removes the episode from the search index but
+ *    keeps it retrievable by getEpisode (transparent decompression)
+ *  - all write methods are durable once they return
+ */
+export interface Storage {
+  close(): void
+
+  // -- memories ------------------------------------------------------------
+  insertMemory(memory: Memory): void
+  getMemory(id: string): Memory | null
+  updateMemory(id: string, patch: UpdateMemoryInput): Memory | null
+  deleteMemory(id: string): boolean
+  listMemories(filter: MemoryFilter): Memory[]
+  findMemoryByHash(namespace: string, contentHash: string): Memory | null
+  supersede(oldId: string, newId: string): void
+  touchMemory(id: string): void
+  bumpImportance(id: string, delta: number): void
+  searchMemories(query: string, filter: MemoryFilter): SearchRow[]
+
+  // -- episodes ------------------------------------------------------------
+  insertEpisode(episode: Episode): void
+  getEpisode(id: string): Episode | null
+  findEpisodeByHash(contentHash: string): Episode | null
+  listEpisodes(filter: EpisodeFilter): Episode[]
+  searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[]
+
+  // -- retention lifecycle ---------------------------------------------------
+  listHotEpisodesOlderThan(cutoffMs: number, kinds: EpisodeKind[], limit: number): Episode[]
+  markEpisodeCompressed(id: string, blob: Buffer, digest: string): void
+  listCompressedEpisodesOlderThan(cutoffMs: number, limit: number): Episode[]
+  deleteEpisodes(ids: string[]): number
+  listEvictableMemories(cutoffMs: number, limit?: number): Memory[]
+
+  // -- maintenance & introspection -------------------------------------------
+  sizeBytes(): number
+  vacuum(): void
+  tableCounts(): TableCounts
+  /** memories never read since creation (usage assurance metric) */
+  neverAccessedCount(): number
+  oldestTimestamps(): { episode: number | null; memory: number | null }
+  integrityCheck(): string
+  schemaVersion(): number
+  migrationHistory(): MigrationRecord[]
+}

@@ -1,0 +1,95 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+import { z } from "zod"
+
+export const ConfigSchema = z.object({
+  /** absolute path of the sqlite database file */
+  dbPath: z.string().optional(),
+  embedding: z
+    .object({
+      provider: z.enum(["none", "local", "openai"]).default("none"),
+      model: z.string().optional(),
+      apiKey: z.string().optional(),
+      baseUrl: z.string().optional(),
+      dimensions: z.number().int().optional(),
+    })
+    .default({ provider: "none" }),
+  capture: z
+    .object({
+      /** skip structured extraction for events larger than this (chars) */
+      maxExtractChars: z.number().int().default(20000),
+    })
+    .default({ maxExtractChars: 20000 }),
+  recall: z
+    .object({
+      /** classify the prompt's intent and soft-boost matching memory types */
+      intent: z.boolean().default(true),
+      /** memories returned per recall injection */
+      limit: z.number().int().min(1).max(20).default(3),
+    })
+    .default({ intent: true, limit: 3 }),
+  retention: z
+    .object({
+      /** days an episode stays fully searchable (hot) before compression */
+      hotDays: z.number().min(0).default(30),
+      /** hot window for compaction snapshots (kept longer: only full record) */
+      snapshotHotDays: z.number().min(0).default(90),
+      /**
+       * days after which compressed episodes are exported to cold archive
+       * files and removed from the DB.
+       * -1 = keep warm tier forever (industry convention: Kafka retention.ms,
+       * Redis TTL); 0 = export immediately after compression (minimal DB).
+       */
+      coldDays: z.number().min(-1).default(365),
+      /** memories below this effective score are evicted (0 disables) */
+      evictThreshold: z.number().min(0).default(0.02),
+      /** memories younger than this are never evicted */
+      protectRecentDays: z.number().min(0).default(14),
+      /** DB size quota; GC escalates when exceeded. 0 = unlimited */
+      maxStorageMb: z.number().min(0).default(500),
+      /** run GC when the MCP server starts */
+      autoGc: z.boolean().default(true),
+    })
+    .default({
+      hotDays: 30,
+      snapshotHotDays: 90,
+      coldDays: 365,
+      evictThreshold: 0.02,
+      protectRecentDays: 14,
+      maxStorageMb: 500,
+      autoGc: true,
+    }),
+})
+export type Config = z.infer<typeof ConfigSchema>
+
+export function geoplanaHome(): string {
+  const env = process.env.GEOPLANA_HOME ?? process.env.PLANARIA_HOME // PLANARIA_HOME: legacy name, pre-rename
+  let home: string
+  if (env) {
+    home = resolve(env)
+  } else {
+    const fresh = join(homedir(), ".geoplana")
+    const legacy = join(homedir(), ".planaria")
+    // keep serving the pre-rename data dir until the user moves it
+    home = !existsSync(fresh) && existsSync(legacy) ? legacy : fresh
+  }
+  mkdirSync(home, { recursive: true })
+  return home
+}
+
+export function loadConfig(): Config {
+  const home = geoplanaHome()
+  const path = join(home, "config.json")
+  let raw: unknown = {}
+  if (existsSync(path)) {
+    raw = JSON.parse(readFileSync(path, "utf8"))
+  }
+  const cfg = ConfigSchema.parse(raw)
+  if (!cfg.dbPath) {
+    const freshDb = join(home, "geoplana.db")
+    const legacyDb = join(home, "planaria.db")
+    cfg.dbPath = !existsSync(freshDb) && existsSync(legacyDb) ? legacyDb : freshDb
+  }
+  return cfg
+}

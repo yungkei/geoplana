@@ -1,0 +1,76 @@
+import type { Memory, MemoryType } from "../types.js"
+
+/**
+ * Read-time co-occurrence annotation (no adjudication — marking only).
+ * When two active memories of a "single-slot" type (decision/preference/
+ * instruction) co-surface in one result set and their contents are similar,
+ * they are flagged so the agent can ask the user to resolve them.
+ */
+
+/** normalized char shingles (n-grams over whitespace-stripped lowercase) */
+export function shingles(text: string, n = 3): Set<string> {
+  const chars = [...text.toLowerCase().replace(/\s+/g, "")]
+  const out = new Set<string>()
+  for (let i = 0; i + n <= chars.length; i++) {
+    out.add(chars.slice(i, i + n).join(""))
+  }
+  return out
+}
+
+export function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let inter = 0
+  for (const x of a) if (b.has(x)) inter++
+  return inter / (a.size + b.size - inter)
+}
+
+/**
+ * Overlap (Szymkiewicz-Simpson) coefficient: inter / min(|a|, |b|).
+ * Better than Jaccard for "same slot, different value" conflicts, where
+ * a shared prefix is diluted by differing tails under Jaccard.
+ */
+export function overlapCoefficient(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let inter = 0
+  for (const x of a) if (b.has(x)) inter++
+  return inter / Math.min(a.size, b.size)
+}
+
+/** types where two similar active memories usually contradict each other */
+const SINGLE_SLOT_TYPES: ReadonlySet<MemoryType> = new Set([
+  "decision",
+  "preference",
+  "instruction",
+])
+
+export const COOCCURRENCE_THRESHOLD = 0.25
+
+/**
+ * Given a result set, return a map of memory id -> ids it conflicts with.
+ * Cheap (shingle Jaccard over the small in-memory set, no extra DB queries).
+ */
+export function detectCooccurringConflicts(memories: Memory[]): Map<string, string[]> {
+  const conflicts = new Map<string, string[]>()
+  const candidates = memories.filter((m) => SINGLE_SLOT_TYPES.has(m.type))
+  const shingleSets = candidates.map((m) => shingles(m.content))
+
+  const add = (a: string, b: string) => {
+    const list = conflicts.get(a) ?? []
+    list.push(b)
+    conflicts.set(a, list)
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      const a = candidates[i]!
+      const b = candidates[j]!
+      if (a.namespace !== b.namespace) continue
+      if (a.type !== b.type) continue
+      if (overlapCoefficient(shingleSets[i]!, shingleSets[j]!) >= COOCCURRENCE_THRESHOLD) {
+        add(a.id, b.id)
+        add(b.id, a.id)
+      }
+    }
+  }
+  return conflicts
+}

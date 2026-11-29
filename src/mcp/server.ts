@@ -1,0 +1,140 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import { z } from "zod"
+import type { Geoplana } from "../core/geoplana.js"
+import {
+  CaptureInputSchema,
+  ContextInputSchema,
+  ResolveConflictInputSchema,
+  SaveMemoryInputSchema,
+  SearchInputSchema,
+  UpdateMemoryInputSchema,
+} from "../types.js"
+
+function json(data: unknown) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] }
+}
+
+/** MCP tool surface. Keep tool names stable: adapters and agents depend on them. */
+export function createMcpServer(geoplana: Geoplana): McpServer {
+  const server = new McpServer({
+    name: "geoplana",
+    version: "0.1.0",
+  })
+
+  server.registerTool(
+    "memory_save",
+    {
+      description:
+        "Store a memory (fact/preference/decision/context/instruction/error). " +
+        "Duplicates merge automatically; use `supersedes` to replace an outdated memory. " +
+        "If the result contains `conflicts`, present them to the user and let " +
+        "them decide, then call memory_resolve with their choice.",
+      inputSchema: SaveMemoryInputSchema.shape,
+    },
+    async (args) => json(geoplana.memories.save(args)),
+  )
+
+  server.registerTool(
+    "memory_resolve",
+    {
+      description:
+        "Resolve a conflict reported by memory_save. keep-new supersedes the " +
+        "old memory, keep-old deletes the new one, keep-both leaves both active.",
+      inputSchema: ResolveConflictInputSchema.shape,
+    },
+    async (args) => json(geoplana.memories.resolve(args)),
+  )
+
+  server.registerTool(
+    "memory_get",
+    {
+      description: "Fetch a single memory by id.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      const memory = geoplana.memories.get(id)
+      if (!memory) throw new Error(`memory not found: ${id}`)
+      return json(memory)
+    },
+  )
+
+  server.registerTool(
+    "memory_update",
+    {
+      description: "Update fields of an existing memory.",
+      inputSchema: { id: z.string(), patch: UpdateMemoryInputSchema },
+    },
+    async ({ id, patch }) => {
+      const memory = geoplana.memories.update(id, patch)
+      if (!memory) throw new Error(`memory not found: ${id}`)
+      return json(memory)
+    },
+  )
+
+  server.registerTool(
+    "memory_delete",
+    {
+      description: "Delete a memory by id.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => json({ deleted: geoplana.memories.delete(id) }),
+  )
+
+  server.registerTool(
+    "memory_list",
+    {
+      description: "List memories, optionally filtered by namespace/type.",
+      inputSchema: {
+        namespaces: z.array(z.string()).optional(),
+        types: z
+          .array(z.enum(["fact", "preference", "decision", "context", "instruction", "error"]))
+          .optional(),
+        includeSuperseded: z.boolean().default(false),
+        limit: z.number().int().min(1).max(200).default(50),
+        offset: z.number().int().min(0).default(0),
+      },
+    },
+    async (args) => json(geoplana.memories.list(args)),
+  )
+
+  server.registerTool(
+    "memory_search",
+    {
+      description:
+        "Hybrid search over curated memories and the lossless episode archive. " +
+        "Returns ranked hits with snippets.",
+      inputSchema: SearchInputSchema.shape,
+    },
+    async (args) => json(geoplana.search.search(args)),
+  )
+
+  server.registerTool(
+    "memory_capture",
+    {
+      description:
+        "Capture a raw session event (message/tool_event/compaction_snapshot/note). " +
+        "Stored losslessly; structured extraction runs automatically.",
+      inputSchema: CaptureInputSchema.shape,
+    },
+    async (args) => json(geoplana.capture.capture(args)),
+  )
+
+  server.registerTool(
+    "memory_context",
+    {
+      description:
+        "Assemble the context bundle for session start: pinned memories, " +
+        "last session state, and recent important decisions/errors.",
+      inputSchema: ContextInputSchema.shape,
+    },
+    async (args) => json(geoplana.context.build(args)),
+  )
+
+  return server
+}
+
+export async function runMcpStdio(geoplana: Geoplana): Promise<void> {
+  const server = createMcpServer(geoplana)
+  await server.connect(new StdioServerTransport())
+}

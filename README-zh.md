@@ -1,0 +1,190 @@
+# Geoplana
+
+<p align="center">
+  <strong>通用 AI 外置记忆体</strong><br>
+  <em>双层存储 · 无损归档 · 压缩抢救 · 跨 agent 持久记忆</em>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@yungkei/geoplana"><img src="https://img.shields.io/npm/v/%40yungkei%2Fgeoplana?style=flat&label=npm" alt="npm version"></a>
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat" alt="license">
+  <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat&logo=node.js" alt="node version">
+  <img src="https://img.shields.io/badge/types-TypeScript-blue?style=flat&logo=typescript" alt="typescript">
+</p>
+
+---
+
+像涡虫（geoplana）一样：即使上下文被"切断"——上下文压缩、会话结束、模型切换——记忆也能完整再生。为 opencode、claude code 等 AI coding agent 提供本地持久记忆。
+
+## 为什么选择 geoplana？
+
+**你的 agent 的记忆有两个断点。**
+一是**会话内**：上下文塞满时，agent 把历史压缩成 LLM 摘要——研究（[Compact-Bench](https://arxiv.org/abs/2610.31710)）表明，LLM 摘要最多只保留 **~16%** 的结构化细节（后续请求中还会再出现的那些）。二是**会话间**：会话一结束，没写下来的东西全部消失。geoplana 把两个断点都接上：
+
+- **压缩前**，完整对话快照无损归档——没有任何内容被"摘要"掉。独立研究中，"纯文本日志 + 检索"方案的召回准确率达 **95–97%**，而有损基线最高只有 **21%**（[GrepMem](https://arxiv.org/abs/2611.25123)）
+- **结构化提取**（确定性规则，而非 LLM 摘要）额外提炼值得保留的细节：同一基准中，纯机械提取保留了约 **79%** 的此类结构化细节——路径、提交 ID、错误类型、URL、配置项——而 LLM 摘要约 16%（约 **5 倍**）
+- **跨会话、跨 agent**：同一份记忆跟着你从 opencode 到 claude code 到任何 MCP 兼容 agent，切换模型也不丢
+
+**为承载多年记忆而建，值得信赖。**
+
+- **本地优先、隐私可控**：单个 SQLite 文件，零云端依赖；`<private>` 内容永不落盘
+- **任意语言可检索**：中、日、韩、泰、俄、阿拉伯等语言的全文检索真正可用
+- **存储自管理**：热/温/冷三层（gzip 压缩后体积约为原来的 25%）、容量配额、遗忘曲线淘汰——常用的记忆永不衰减
+- **你拍板，不是 AI 拍板**：冲突记忆只标注提醒，由你裁决（`memory_resolve`），绝不静默合并或删除
+- **规则也留得住**：一项研究发现，第一次压缩摘要就会丢掉约 **1/3** 的任务约束，真实用户会话中"该如何工作、不该做什么"的规则被丢弃的频率约为"要做什么"规格的 **6 倍**（[Salle et al., 2026](https://arxiv.org/abs/2610.31778)）——geoplana 把这类规则作为 pinned 记忆跨会话保留
+- **升级天然安全**：只增不毁的 schema 迁移、迁移前自动备份、旧版本会拒绝写入更新的数据库，避免损坏数据
+
+**几分钟接入。** 一条命令接入 claude code（纯配置）或 opencode（薄 shim），也可以作为带类型的 npm 库嵌入你自己的 agent。
+
+## 功能
+
+- **双层存储**：提炼记忆（memories）+ 无损原始归档（episodes），SQLite + FTS5 多语言全文检索（中/日/韩/泰/俄/阿拉伯等），本地零依赖
+- **自动捕获**：决策、文件改动、命令、错误自动结构化提取；`<private>` 内容永不落盘
+- **压缩抢救**：agent 上下文压缩前，完整对话快照自动归档
+- **生命周期管理**：热/温/冷三层留存（gzip 压缩 + 归档导出），存储配额，遗忘曲线淘汰
+- **使用保障**：`geoplana setup` 向 agent 指令文件（AGENTS.md / CLAUDE.md）写入记忆协议，告诉它何时检索、何时保存、冲突如何处理
+- **冲突决策**：`memory_save` 发现相似记忆时返回 `conflicts` 而非静默覆盖；agent 向用户确认后调用 `memory_resolve`（keep-new / keep-old / keep-both）
+- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve`
+
+## 安装
+
+```bash
+git clone https://github.com/yungkei/geoplana.git
+cd geoplana
+npm install
+npm run build
+npm link        # 使 geoplana 命令全局可用
+```
+
+数据存于 `~/.geoplana/geoplana.db`（环境变量 `GEOPLANA_HOME` 可覆盖）。
+
+## 快速开始
+
+### 接入 claude code（纯配置，零代码）
+
+```bash
+geoplana setup claude-code
+```
+
+自动写入 `~/.claude/settings.json` hooks：会话开始注入记忆 → 每轮捕获 → 压缩前快照抢救。
+
+### 接入 opencode（桥接 shim）
+
+```bash
+geoplana setup opencode
+```
+
+复制 shim 插件到 `~/.config/opencode/plugins/`，并在 `opencode.json` 中加入：
+
+```json
+{ "mcp": { "geoplana": { "type": "local", "command": ["geoplana", "mcp"] } } }
+```
+
+shim 是双代同体的 —— 同一个文件在加载时自动适配 opencode **V1**（≥1.16.2）与 **V2** 两套插件 API，无需按版本选择产物。`setup` 会检测本机安装的 opencode 世代并报告兼容性。
+
+### 接入任意 MCP agent
+
+```json
+{
+  "mcpServers": {
+    "geoplana": { "command": "geoplana", "args": ["mcp"] }
+  }
+}
+```
+
+## CLI
+
+```bash
+geoplana save --namespace global --type decision --content "使用 Valkey 缓存" --importance 0.9
+geoplana search "缓存方案" [--namespace a,b] [--limit 20]
+geoplana list [--namespace a,b] [--type decision]      # 别名: ls
+geoplana get <id> / update <id> / delete <id>          # 别名: view / rm
+geoplana resolve --new-id x --old-id y --action keep-new
+geoplana context --namespace global,project:/repo
+geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
+
+geoplana episodes list [--session s1] [--kind note]    # 浏览无损归档层
+geoplana episodes get <id>                             # 压缩记录读取时透明解压
+geoplana export --output backup.jsonl.gz [--layer all] # 版本化备份
+geoplana import backup.jsonl.gz                        # 已存在的 id 自动跳过
+
+geoplana stats            # 存储用量
+geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
+geoplana doctor           # schema 版本与完整性检查
+geoplana mcp              # 以 stdio 启动 MCP server
+geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
+```
+
+## 配置
+
+`~/.geoplana/config.json`（全部可选，有默认值）：
+
+```json
+{
+  "dbPath": "~/.geoplana/geoplana.db",
+  "embedding": { "provider": "none" },
+  "capture": { "maxExtractChars": 20000 },
+  "recall": { "intent": true, "limit": 3 },
+  "retention": {
+    "hotDays": 30,
+    "snapshotHotDays": 90,
+    "coldDays": 365,
+    "evictThreshold": 0.02,
+    "protectRecentDays": 14,
+    "maxStorageMb": 500,
+    "autoGc": true
+  }
+}
+```
+
+| 配置项            | 说明                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `recall.intent`   | 对召回提示做意图识别（关键词启发式，无 LLM），并对匹配的记忆类型做加权；`false` 关闭加权 |
+| `recall.limit`    | 每次召回注入返回的记忆条数                                                            |
+| `hotDays`        | episodes 原文可检索的热窗口天数                       |
+| `coldDays`       | 压缩层保留天数，`-1` = 永久留存，`0` = 压缩后立即导出 |
+| `maxStorageMb`   | DB 体积配额，超限自动升级清理                         |
+| `evictThreshold` | 遗忘曲线淘汰阈值（pinned 记忆永不淘汰）               |
+| `autoGc`         | MCP server 启动时自动执行 GC                          |
+
+环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=1`（opencode 每轮自动召回）、`GEOPLANA_DEBUG=1`（调试日志）。
+
+## 作为库使用
+
+geoplana 也是 npm 包（`@yungkei/geoplana`），第三方程序可直接依赖调用：
+
+```bash
+npm install @yungkei/geoplana
+```
+
+```ts
+import { Geoplana, createStorage, createMemoryStorage } from "@yungkei/geoplana"
+
+const geoplana = new Geoplana(createStorage("/path/to/geoplana.db"))
+
+geoplana.memories.save({ namespace: "global", type: "decision", content: "使用 Valkey 缓存" })
+const hits = geoplana.search.search({ query: "缓存", includeEpisodes: false })
+const bundle = geoplana.context.build({ namespaces: ["global"] })
+
+geoplana.close()
+```
+
+全部核心服务均有类型导出：`memories` / `search` / `capture` / `context` / `retention`。如需自定义存储引擎，实现 `Storage` 接口并传入 `Geoplana` 构造函数即可。
+
+## 开发
+
+```bash
+npm test            # 单元测试
+npm run typecheck   # 类型检查
+npm run lint        # biome 规范检查
+npm run check:i18n  # 国际化守卫
+npm run build       # 构建到 dist/
+```
+
+## 许可协议
+
+[Apache-2.0](LICENSE) © 2026 yungkei

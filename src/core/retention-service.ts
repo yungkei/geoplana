@@ -1,0 +1,213 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { gzipSync } from "node:zlib"
+import type { Config } from "../config.js"
+import type { Storage } from "../storage/storage.js"
+import type { Episode, Memory } from "../types.js"
+import { APP_VERSION } from "../version.js"
+
+const DAY_MS = 86_400_000
+
+export interface RetentionStats {
+  dbSizeBytes: number
+  dbSizeMb: number
+  maxStorageMb: number
+  overQuota: boolean
+  memories: number
+  neverAccessed: number
+  episodes: number
+  compressedEpisodes: number
+  hotEpisodes: number
+  oldestEpisodeAt: number | null
+  oldestMemoryAt: number | null
+}
+
+export interface GcReport {
+  dryRun: boolean
+  beforeMb: number
+  afterMb: number
+  compressed: number
+  coldExported: number
+  evictedMemories: number
+  backupFile: string | null
+  vacuumed: boolean
+}
+
+/**
+ * Retention lifecycle (design: three tiers):
+ *
+ *   hot   full text + FTS searchable      (< hotDays)
+ *   warm  gzip-compressed in DB,          (long-term retention; ~20-30% size)
+ *         digest kept, decompress on read
+ *   cold  exported to .jsonl.gz archive   (>= coldDays; 0 = keep warm forever)
+ *         files, removed from DB
+ *
+ * Size quota (maxStorageMb) escalates GC: compress earlier, export the
+ * coldest first, then evict memories by ascending effective score.
+ * Pinned memories are never evicted. Every deletion is preceded by a
+ * backup export under ~/.geoplana/backups/.
+ */
+export class RetentionService {
+  constructor(
+    private readonly storage: Storage,
+    private readonly config: Config,
+    private readonly backupDir: string,
+  ) {}
+
+  stats(): RetentionStats {
+    const counts = this.storage.tableCounts()
+    const oldest = this.storage.oldestTimestamps()
+    const bytes = this.storage.sizeBytes()
+    const maxMb = this.config.retention.maxStorageMb
+    return {
+      dbSizeBytes: bytes,
+      dbSizeMb: bytes / (1024 * 1024),
+      maxStorageMb: maxMb,
+      overQuota: maxMb > 0 && bytes > maxMb * 1024 * 1024,
+      memories: counts.memories,
+      neverAccessed: this.storage.neverAccessedCount(),
+      episodes: counts.episodes,
+      compressedEpisodes: counts.compressedEpisodes,
+      hotEpisodes: counts.episodes - counts.compressedEpisodes,
+      oldestEpisodeAt: oldest.episode,
+      oldestMemoryAt: oldest.memory,
+    }
+  }
+
+  gc(opts: { dryRun?: boolean } = {}): GcReport {
+    const dryRun = opts.dryRun ?? false
+    const r = this.config.retention
+    const now = Date.now()
+    const before = this.storage.sizeBytes()
+    let backupFile: string | null = null
+    let compressed = 0
+    let coldExported = 0
+    let evicted = 0
+
+    const ensureBackup = (): string => {
+      if (!backupFile) {
+        mkdirSync(this.backupDir, { recursive: true })
+        backupFile = join(
+          this.backupDir,
+          `gc-backup-${new Date(now).toISOString().replace(/[:.]/g, "-")}.jsonl.gz`,
+        )
+        if (!dryRun) writeFileSync(backupFile, "")
+      }
+      return backupFile
+    }
+    const backupRows = (kind: string, rows: unknown[]) => {
+      if (rows.length === 0) return
+      for (const row of rows) {
+        pendingBackup.push(JSON.stringify({ layer: kind, ...(row as object) }))
+      }
+    }
+    const pendingBackup: string[] = []
+    const flushBackup = () => {
+      if (pendingBackup.length === 0 || dryRun) return
+      // format header: future importers must key off format/formatVersion
+      const header = JSON.stringify({
+        format: "geoplana-backup",
+        formatVersion: 1,
+        exportedAt: new Date(now).toISOString(),
+        appVersion: APP_VERSION,
+      })
+      writeFileSync(
+        ensureBackup(),
+        gzipSync(Buffer.from(`${header}\n${pendingBackup.join("\n")}\n`, "utf8")),
+      )
+    }
+
+    // -- tier 1: hot -> warm (gzip) ------------------------------------------
+    const overQuota = (): boolean =>
+      r.maxStorageMb > 0 && this.storage.sizeBytes() > r.maxStorageMb * 1024 * 1024
+    // when over quota the hot window shrinks to escalate compression
+    const escalate = overQuota()
+    const hotDays = escalate ? Math.min(r.hotDays, 1) : r.hotDays
+
+    const hotCutoff = now - hotDays * DAY_MS
+    const snapCutoff = now - r.snapshotHotDays * DAY_MS
+    const toCompress: Episode[] = [
+      ...this.storage.listHotEpisodesOlderThan(hotCutoff, ["message", "tool_event", "note"], 5000),
+      ...this.storage.listHotEpisodesOlderThan(snapCutoff, ["compaction_snapshot"], 1000),
+    ]
+    if (!dryRun) {
+      for (const ep of toCompress) {
+        const blob = gzipSync(Buffer.from(ep.content, "utf8"))
+        this.storage.markEpisodeCompressed(ep.id, blob, ep.content.slice(0, 200))
+      }
+    }
+    compressed = toCompress.length
+
+    // -- tier 2: warm -> cold (export + remove) ------------------------------
+    // coldDays: -1 = keep warm forever; 0 = export immediately; >0 = days
+    if (r.coldDays >= 0) {
+      const coldCutoff = now - r.coldDays * DAY_MS
+      const toCold = this.storage.listCompressedEpisodesOlderThan(coldCutoff, 5000)
+      backupRows("episode", toCold)
+      if (!dryRun && toCold.length > 0) {
+        this.storage.deleteEpisodes(toCold.map((e) => e.id))
+      }
+      coldExported = toCold.length
+    }
+
+    // -- memories: forgetting-curve eviction ----------------------------------
+    if (r.evictThreshold > 0) {
+      const cutoff = now - r.protectRecentDays * DAY_MS
+      const all = this.storage.listEvictableMemories(cutoff)
+      const candidates = all.filter((m) => effectiveScore(m, now) < r.evictThreshold)
+      // quota pressure: also evict the weakest memories even above threshold
+      if (escalate) {
+        const chosen = new Set(candidates.map((m) => m.id))
+        const rest = all
+          .filter((m) => !chosen.has(m.id))
+          .sort((a, b) => effectiveScore(a, now) - effectiveScore(b, now))
+        candidates.push(...rest.slice(0, 100))
+      }
+      backupRows("memory", candidates)
+      if (!dryRun) {
+        for (const m of candidates) this.storage.deleteMemory(m.id)
+      }
+      evicted = candidates.length
+    }
+
+    // -- tier 3: quota enforcement — export coldest warm episodes -------------
+    if (r.maxStorageMb > 0 && !dryRun) {
+      this.storage.vacuum()
+      while (overQuota()) {
+        const batch = this.storage.listCompressedEpisodesOlderThan(Number.MAX_SAFE_INTEGER, 200)
+        if (batch.length === 0) break // nothing left to export
+        backupRows("episode", batch)
+        this.storage.deleteEpisodes(batch.map((e) => e.id))
+        coldExported += batch.length
+        this.storage.vacuum()
+      }
+    }
+
+    const changed = compressed + coldExported + evicted > 0
+    if (!dryRun && changed) this.storage.vacuum()
+    flushBackup()
+
+    return {
+      dryRun,
+      beforeMb: before / (1024 * 1024),
+      afterMb: this.storage.sizeBytes() / (1024 * 1024),
+      compressed,
+      coldExported,
+      evictedMemories: evicted,
+      backupFile: backupFile && existsSync(backupFile) ? backupFile : null,
+      vacuumed: !dryRun && changed,
+    }
+  }
+}
+
+/**
+ * Effective score: importance × recency decay (90-day half-life) × usage.
+ * Frequently accessed memories stay alive indefinitely ("frequent use
+ * grants immortality"); never-accessed ones still get base credit (0.5)
+ * so recency dominates.
+ */
+export function effectiveScore(m: Memory, now: number): number {
+  const ageDays = Math.max(0, (now - m.updatedAt) / DAY_MS)
+  const recency = 0.5 ** (ageDays / 90)
+  return m.importance * recency * (0.5 + Math.log1p(m.accessCount))
+}

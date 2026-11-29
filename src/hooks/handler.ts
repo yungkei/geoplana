@@ -1,0 +1,132 @@
+import type { Geoplana } from "../core/geoplana.js"
+import { classifyIntent } from "../core/intent.js"
+import {
+  COMPACTION_TEMPLATE,
+  type HookEvent,
+  type HookPayload,
+  type HookResult,
+  namespacesFor,
+  readTranscript,
+} from "./events.js"
+
+/**
+ * Universal hook handler — the single implementation of all adapter logic.
+ * `geoplana hook <event>` and the opencode shim both delegate here.
+ */
+export function handleEvent(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
+  const sessionNs = `session:${payload.sessionId ?? "unknown"}`
+  const namespaces =
+    payload.namespaces && payload.namespaces.length > 0
+      ? payload.namespaces
+      : namespacesFor(payload.projectDir, payload.sessionId)
+
+  switch (event) {
+    case "session-start": {
+      const bundle = p.context.build({ namespaces, maxItems: 20 })
+      return { text: bundle.text, json: { items: bundle.items.length } }
+    }
+
+    case "recall": {
+      const userText = payload.userText ?? ""
+      if (userText.trim()) {
+        // capture the user message itself (lossless layer)
+        p.capture.capture({
+          namespace: sessionNs,
+          sessionId: payload.sessionId,
+          kind: "message",
+          content: `user: ${userText}`,
+          metadata: { agent: payload.agent },
+          extract: true,
+        })
+      }
+      if (userText.trim().length < 8) return { json: { hits: 0 } }
+      // intent recognition: classify the prompt, soft-boost matching types
+      const profile = classifyIntent(userText)
+      const recall = p.config.recall
+      const hits = p.search.search({
+        query: userText.slice(0, 500),
+        namespaces,
+        limit: recall.limit,
+        includeEpisodes: false,
+        boostTypes: recall.intent ? profile.boostTypes : undefined,
+      })
+      if (hits.length === 0) return { json: { hits: 0, intent: profile.intent } }
+      const lines = hits.map((h) => `- ${h.memory?.summary ?? h.snippet}`).join("\n")
+      return {
+        text: `<geoplana-recall>\nRelated memories:\n${lines}\n</geoplana-recall>`,
+        json: { hits: hits.length, intent: profile.intent },
+      }
+    }
+
+    case "turn-end": {
+      let captured = 0
+      for (const m of payload.messages ?? []) {
+        if (!m.text?.trim()) continue
+        p.capture.capture({
+          namespace: sessionNs,
+          sessionId: payload.sessionId,
+          kind: "message",
+          content: `${m.role ?? "unknown"}: ${m.text}`,
+          metadata: { agent: payload.agent },
+          extract: true,
+        })
+        captured++
+      }
+      for (const t of payload.toolEvents ?? []) {
+        p.capture.capture({
+          namespace: sessionNs,
+          sessionId: payload.sessionId,
+          kind: "tool_event",
+          content: `tool:${t.tool ?? "?"} ${JSON.stringify({
+            files: t.files,
+            command: t.command,
+          })}`,
+          metadata: {
+            agent: payload.agent,
+            tool: t.tool,
+            files: t.files,
+            command: t.command,
+            error: t.error,
+          },
+          extract: true,
+        })
+        captured++
+      }
+      return { json: { captured } }
+    }
+
+    case "pre-compact": {
+      const transcript = payload.transcript ?? readTranscript(payload.transcriptPath)
+      if (transcript.trim()) {
+        p.capture.capture({
+          namespace: sessionNs,
+          sessionId: payload.sessionId,
+          kind: "compaction_snapshot",
+          content: transcript,
+          metadata: {
+            agent: payload.agent,
+            projectDir: payload.projectDir,
+            tokens: Math.ceil(transcript.length / 4),
+          },
+          extract: true,
+        })
+      }
+      return {
+        text: COMPACTION_TEMPLATE,
+        json: { snapshotChars: transcript.length },
+      }
+    }
+
+    case "session-end": {
+      p.capture.capture({
+        namespace: sessionNs,
+        sessionId: payload.sessionId,
+        kind: "note",
+        content: `session ${payload.sessionId ?? "unknown"} ended at ${new Date().toISOString()}`,
+        metadata: { agent: payload.agent, event: "session-end" },
+        extract: false,
+      })
+      return { json: { noted: true } }
+    }
+  }
+}

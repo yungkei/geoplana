@@ -1,0 +1,190 @@
+# Geoplana
+
+<p align="center">
+  <strong>Universal external memory for AI agents</strong><br>
+  <em>Two-layer storage · Lossless archive · Compaction rescue · Cross-agent persistent memory</em>
+</p>
+
+<p align="center">
+  <a href="README-zh.md">中文</a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@yungkei/geoplana"><img src="https://img.shields.io/npm/v/%40yungkei%2Fgeoplana?style=flat&label=npm" alt="npm version"></a>
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat" alt="license">
+  <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat&logo=node.js" alt="node version">
+  <img src="https://img.shields.io/badge/types-TypeScript-blue?style=flat&logo=typescript" alt="typescript">
+</p>
+
+---
+
+Like the planarian worm (named for *Geoplana*, the land planarian genus): even when context gets "severed" — context compaction, session end, model switch — memory fully regenerates. Local, persistent memory for AI coding agents such as opencode and claude code.
+
+## Why geoplana?
+
+**Your agent forgets. Twice.**
+When a long coding session hits the context limit, agents compact history into an LLM summary — and research ([Compact-Bench](https://arxiv.org/abs/2610.31710)) shows LLM summaries retain at most **~16%** of the structured details that recur in later requests. When the session ends, everything not written down is gone entirely. geoplana closes both gaps:
+
+- **Before compaction**, the full transcript is snapshotted into a lossless archive — nothing is ever summarized away. Independent work on a plain-text log plus search reached **95–97%** recall vs **≤21%** for lossy baselines ([GrepMem](https://arxiv.org/abs/2611.25123))
+- **Structured extraction** (deterministic rules, not LLM summaries) additionally curates the details worth keeping: in the same benchmark, plain mechanical extraction retained ~**79%** of recurring details — paths, commit IDs, error types, URLs, config values — versus ~16% for LLM summaries (**~5×**)
+- **Cross-session, cross-agent**: the same memory follows you from opencode to claude code to any MCP-compatible agent — and it survives model switches too
+
+**Built to be trusted with years of memories.**
+
+- **Local-first & private**: single SQLite file, zero cloud dependency; `<private>` content never touches disk
+- **Search in any language**: full-text search that actually works for Chinese, Japanese, Korean, Thai, Russian, Arabic…
+- **Self-managing storage**: hot/warm/cold tiers (gzip shrinks data to ~25%), size quota, forgetting-curve eviction — memories you actually reuse never fade
+- **You decide, not the AI**: conflicting memories are flagged and resolved by you (`memory_resolve`), never silently merged or deleted
+- **Rules survive compaction**: one study found the first compaction summary already drops ~**1/3** of a task's constraints, and real user sessions lost "how the agent should work" rules ~**6×** more often than build specs ([Salle et al., 2026](https://arxiv.org/abs/2610.31778)) — geoplana keeps such rules as pinned memories across sessions
+- **Upgrade-safe by design**: additive-only schema migrations, automatic pre-migration backups, and older versions refuse to write to newer databases rather than risk corruption
+
+**Adopt in minutes.** One command wires it into claude code (pure config) or opencode (thin shim). Also usable as a typed npm library in your own agent.
+
+## Features
+
+- **Two-layer storage**: curated memories + lossless episode archive. SQLite + FTS5 with multilingual full-text search (CJK/Korean/Thai/Russian/Arabic/...), fully local, zero external dependencies
+- **Automatic capture**: decisions, file changes, commands and errors extracted with deterministic rules; `<private>` content never touches disk
+- **Compaction rescue**: full conversation snapshot archived before the agent compacts its context
+- **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction
+- **Usage assurance**: `geoplana setup` writes a memory protocol into the agent's instructions file (AGENTS.md / CLAUDE.md) telling it when to search, when to save, and how to handle conflicts
+- **Conflict resolution**: `memory_save` returns similar existing memories as `conflicts` instead of silently overwriting; the agent asks the user, then calls `memory_resolve` (keep-new / keep-old / keep-both)
+- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve`
+
+## Install
+
+```bash
+git clone https://github.com/yungkei/geoplana.git
+cd geoplana
+npm install
+npm run build
+npm link        # makes the geoplana command globally available
+```
+
+Data lives in `~/.geoplana/geoplana.db` (override with the `GEOPLANA_HOME` env var).
+
+## Quick start
+
+### claude code (pure config, zero code)
+
+```bash
+geoplana setup claude-code
+```
+
+Writes hooks into `~/.claude/settings.json`: inject memories at session start → capture every turn → snapshot rescue before compaction.
+
+### opencode (bridge shim)
+
+```bash
+geoplana setup opencode
+```
+
+Copies the shim plugin to `~/.config/opencode/plugins/`, then add to `opencode.json`:
+
+```json
+{ "mcp": { "geoplana": { "type": "local", "command": ["geoplana", "mcp"] } } }
+```
+
+The shim is dual-generation — one file adapts at load time to both the opencode **V1** (≥1.16.2) and **V2** plugin APIs, so there is no version-specific artifact to choose. `setup` detects the installed opencode generation and reports compatibility.
+
+### Any MCP agent
+
+```json
+{
+  "mcpServers": {
+    "geoplana": { "command": "geoplana", "args": ["mcp"] }
+  }
+}
+```
+
+## CLI
+
+```bash
+geoplana save --namespace global --type decision --content "use Valkey for caching" --importance 0.9
+geoplana search "caching decision" [--namespace a,b] [--limit 20]
+geoplana list [--namespace a,b] [--type decision]      # alias: ls
+geoplana get <id> / update <id> / delete <id>          # aliases: view / rm
+geoplana resolve --new-id x --old-id y --action keep-new
+geoplana context --namespace global,project:/repo
+geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
+
+geoplana episodes list [--session s1] [--kind note]    # browse the archive layer
+geoplana episodes get <id>                             # compressed episodes decompress transparently
+geoplana export --output backup.jsonl.gz [--layer all] # versioned backup
+geoplana import backup.jsonl.gz                        # existing ids are skipped
+
+geoplana stats            # storage usage
+geoplana gc [--dry-run]   # retention GC: compress / export / evict
+geoplana doctor           # schema version & integrity check
+geoplana mcp              # run the MCP server over stdio
+geoplana hook <event>     # universal hook handler (called by agent hooks)
+```
+
+## Configuration
+
+`~/.geoplana/config.json` (everything optional, sensible defaults):
+
+```json
+{
+  "dbPath": "~/.geoplana/geoplana.db",
+  "embedding": { "provider": "none" },
+  "capture": { "maxExtractChars": 20000 },
+  "recall": { "intent": true, "limit": 3 },
+  "retention": {
+    "hotDays": 30,
+    "snapshotHotDays": 90,
+    "coldDays": 365,
+    "evictThreshold": 0.02,
+    "protectRecentDays": 14,
+    "maxStorageMb": 500,
+    "autoGc": true
+  }
+}
+```
+
+| Option           | Description                                                                      |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `recall.intent`   | Classify each recall prompt's intent (keyword heuristics, no LLM) and soft-boost matching memory types; `false` disables the boost |
+| `recall.limit`    | Memories returned per recall injection                                                 |
+| `hotDays`        | Days episodes stay fully searchable (hot tier)                                   |
+| `coldDays`       | Days compressed episodes are kept; `-1` = keep forever, `0` = export immediately |
+| `maxStorageMb`   | DB size quota; GC escalates when exceeded                                        |
+| `evictThreshold` | Forgetting-curve eviction threshold (pinned memories are never evicted)          |
+| `autoGc`         | Run GC automatically when the MCP server starts                                  |
+
+Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=1` (opencode per-turn recall), `GEOPLANA_DEBUG=1` (debug logs).
+
+## Use as a library
+
+geoplana is also an npm package (`@yungkei/geoplana`) — third-party programs can embed it directly:
+
+```bash
+npm install @yungkei/geoplana
+```
+
+```ts
+import { Geoplana, createStorage, createMemoryStorage } from "@yungkei/geoplana"
+
+const geoplana = new Geoplana(createStorage("/path/to/geoplana.db"))
+
+geoplana.memories.save({ namespace: "global", type: "decision", content: "Use Valkey for caching" })
+const hits = geoplana.search.search({ query: "caching", includeEpisodes: false })
+const bundle = geoplana.context.build({ namespaces: ["global"] })
+
+geoplana.close()
+```
+
+All core services are typed and exported: `memories` / `search` / `capture` / `context` / `retention`. To plug in a custom storage engine, implement the `Storage` interface and pass it to the `Geoplana` constructor.
+
+## Development
+
+```bash
+npm test            # unit tests
+npm run typecheck   # type checking
+npm run lint        # biome lint + format check
+npm run check:i18n  # CLI/i18n guard
+npm run build       # build to dist/
+```
+
+## License
+
+[Apache-2.0](LICENSE) © 2026 yungkei

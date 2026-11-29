@@ -1,0 +1,132 @@
+import type { Episode, SaveMemoryInput } from "../types.js"
+
+/**
+ * Deterministic structured extractors (Compact-Bench: mechanical extraction
+ * retains ~79% of recurring details vs ~16% for freeform LLM summaries).
+ * Each returns zero or more memory candidates derived from a raw episode.
+ */
+export type Extractor = (episode: Episode) => SaveMemoryInput[]
+
+const DECISION_PATTERN =
+  /(?:决定|改用|采用|选择|改为|换成|不再?用|decided?|decide to|we'?ll use|switch(?:ed)? to|let's go with)[：:，,\s]?(?<what>[^\n。；;]{4,300})/gi
+
+const ERROR_PATTERN = /(?<err>(?:error|failed|exception|错误|失败|报错)[^\n]{0,200})/gi
+
+/** tool_event: files touched / commands run / failures, from metadata. */
+export const toolEventExtractor: Extractor = (episode) => {
+  if (episode.kind !== "tool_event") return []
+  const meta = episode.metadata as {
+    tool?: string
+    files?: string[]
+    command?: string
+    error?: string
+  }
+  const out: SaveMemoryInput[] = []
+  const base = {
+    namespace: episode.namespace,
+    sourceEpisodeId: episode.id,
+    metadata: { agent: episode.metadata.agent, sessionId: episode.sessionId },
+  }
+  if (meta.files && meta.files.length > 0) {
+    out.push({
+      ...base,
+      type: "fact",
+      content: `Files changed (${meta.tool ?? "edit"}): ${meta.files.join(", ")}`,
+      summary: `${meta.files.length} file(s) changed`,
+      tags: ["auto:files"],
+      importance: 0.4,
+    })
+  }
+  if (meta.command) {
+    out.push({
+      ...base,
+      type: "fact",
+      content: `Command executed: ${meta.command}`,
+      tags: ["auto:command"],
+      importance: 0.3,
+    })
+  }
+  if (meta.error) {
+    out.push({
+      ...base,
+      type: "error",
+      content: `Tool ${meta.tool ?? "?"} failed: ${meta.error}`,
+      tags: ["auto:error"],
+      importance: 0.6,
+    })
+  }
+  return out
+}
+
+/** message: decision statements expressed in natural language. */
+export const decisionExtractor: Extractor = (episode) => {
+  if (episode.kind !== "message") return []
+  const out: SaveMemoryInput[] = []
+  DECISION_PATTERN.lastIndex = 0
+  let match = DECISION_PATTERN.exec(episode.content)
+  while (match !== null) {
+    const what = match.groups?.what?.trim()
+    if (what && what.length >= 4) {
+      out.push({
+        namespace: episode.namespace,
+        type: "decision",
+        content: match[0].trim(),
+        summary: what.slice(0, 80),
+        tags: ["auto:decision"],
+        importance: 0.7,
+        sourceEpisodeId: episode.id,
+        metadata: { sessionId: episode.sessionId },
+      })
+    }
+    match = DECISION_PATTERN.exec(episode.content)
+  }
+  return out
+}
+
+/** message/tool_event: errors worth remembering as lessons. */
+export const errorExtractor: Extractor = (episode) => {
+  if (episode.kind === "compaction_snapshot") return []
+  const out: SaveMemoryInput[] = []
+  ERROR_PATTERN.lastIndex = 0
+  const match = ERROR_PATTERN.exec(episode.content)
+  const err = match?.groups?.err?.trim()
+  if (err && err.length >= 10) {
+    out.push({
+      namespace: episode.namespace,
+      type: "error",
+      content: err.slice(0, 300),
+      tags: ["auto:error"],
+      importance: 0.55,
+      sourceEpisodeId: episode.id,
+      metadata: { sessionId: episode.sessionId },
+    })
+  }
+  return out
+}
+
+/** compaction_snapshot: index the snapshot as a context memory. */
+export const compactionExtractor: Extractor = (episode) => {
+  if (episode.kind !== "compaction_snapshot") return []
+  const tokens = episode.metadata.tokens
+  return [
+    {
+      namespace: episode.namespace,
+      type: "context",
+      content: `Compaction snapshot (session ${episode.sessionId ?? "?"}${
+        typeof tokens === "number" ? `, ~${tokens} tokens` : ""
+      }). Full transcript archived in episode ${episode.id}.`,
+      summary: "Full pre-compaction conversation archived losslessly",
+      tags: ["auto:compaction"],
+      importance: 0.6,
+      sourceEpisodeId: episode.id,
+      metadata: { sessionId: episode.sessionId },
+    },
+  ]
+}
+
+export const DEFAULT_EXTRACTORS: Extractor[] = [
+  toolEventExtractor,
+  decisionExtractor,
+  errorExtractor,
+  compactionExtractor,
+]
