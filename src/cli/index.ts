@@ -481,7 +481,11 @@ const importCmd = defineCommand({
 })
 
 const main = defineCommand({
-  meta: { name: "geoplana", description: "Universal external memory for AI agents" },
+  meta: {
+    name: "geoplana",
+    description: "Universal external memory for AI agents",
+    version: APP_VERSION,
+  },
   subCommands: {
     save,
     get,

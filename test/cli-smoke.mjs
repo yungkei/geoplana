@@ -47,6 +47,12 @@ function jsonOut(out) {
   return JSON.parse(out.trim())
 }
 
+// --- basics ------------------------------------------------------------------
+await check("--version", ["--version"], (out) =>
+  /\d+\.\d+\.\d+/.test(out) || `not a version: ${JSON.stringify(out.slice(0, 40))}`)
+await check("--help", ["--help"], (out) =>
+  out.includes("save") && out.includes("search") || "help missing commands")
+
 // --- memory CRUD ------------------------------------------------------------
 let savedId
 await check("save", ["save", "--namespace", "global", "--type", "decision",
