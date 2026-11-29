@@ -338,6 +338,23 @@ const gc = defineCommand({
   run: async ({ args }) => withGeoplana((p) => print(p.retention.gc({ dryRun: args.dryRun }))),
 })
 
+const migrate = defineCommand({
+  meta: {
+    name: "migrate",
+    description:
+      "Re-scope existing memories: promote durable statements from session scope into the shared scope",
+  },
+  args: {
+    dryRun: {
+      type: "boolean",
+      default: false,
+      alias: ["dry-run"],
+      description: "preview only, do not write",
+    },
+  },
+  run: async ({ args }) => withGeoplana((p) => print(p.migrate.run({ dryRun: args.dryRun }))),
+})
+
 // ---------------------------------------------------------------------------
 // Universal hook core: `geoplana hook <event>`
 // ---------------------------------------------------------------------------
@@ -561,6 +578,7 @@ const main = defineCommand({
     mcp,
     stats,
     gc,
+    migrate,
     doctor,
     hook,
     setup,

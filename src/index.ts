@@ -7,7 +7,19 @@ export { ContextService } from "./core/context-service.js"
 export { Geoplana } from "./core/geoplana.js"
 export { MemoryService } from "./core/memory-service.js"
 export { aggregateMetrics } from "./core/metrics.js"
+export type { MigrateReport } from "./core/migrate-service.js"
+export { MigrateService } from "./core/migrate-service.js"
+export { sharingBlock } from "./core/promotion.js"
+export {
+  normalizeProjectDir,
+  projectNamespace,
+  projectSlug,
+  recallNamespaces,
+  type Scope,
+  scopeForType,
+} from "./core/scope.js"
 export { SearchService } from "./core/search-service.js"
+export { cleanStatement, isDurableStatement, statementIssue } from "./core/statement.js"
 export type { EmbeddingProvider } from "./embedding/provider.js"
 export { openDatabase, openMemoryDatabase } from "./storage/database.js"
 export { createMemoryStorage, createStorage } from "./storage/index.js"

@@ -119,10 +119,49 @@ geoplana stats            # 存储用量、记忆类型分布、namespace 分布
 geoplana stats --perf     # 另附各事件的延迟分位数与结果计数器
 geoplana stats --perf --event search,hook:recall:hits   # 只看指定指标事件
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
+geoplana migrate [--dry-run]   # 把既有记忆重新归到共享 scope
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server
 geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
 ```
+
+## 记忆的 scope
+
+每条记忆都归属一个 scope，scope 决定谁读得到它。
+
+| scope | namespace | 可见范围 | 内容 |
+|---|---|---|---|
+| global | `global` | 所有项目与会话 | 关于"怎么做"的规定 |
+| project | `project:<path>` | 该仓库的所有会话 | 决策与偏好 |
+| session | `session:<id>` | 仅该会话 | 执行过的命令、改过的文件、快照 |
+
+一个会话读取 global + 自己所在的项目 + 自己。
+
+自动抽取按"是否应当跨会话存活"来路由：
+
+- 用户说出的**决策与偏好**进入 project scope
+- **明确规定**（instruction）进入 global scope
+- **事实、错误与上下文**留在 session scope —— 那是活动流水账，不是共享知识
+
+两条规则保证共享 scope 不被污染：
+
+- 只有**完整语句**才会被提升。半截话（"改为复制 |"）留在 session scope，因为共享 scope 会被之后每个会话读取
+- 只有**用户自己的话**才会被提升。agent 复述自己的工作（"改为路径无关：..."）是在记录任务，不是在做决定
+
+项目路径会做归一化（`D:\repo` 与 `D:/repo` 是同一个 namespace），每次捕获都会把项目目录记录到 episode 上。
+
+`geoplana migrate` 把同样的规则应用到规则出现之前捕获的记忆：提升合格的语句、归一化 project namespace，并报告每一条被跳过的记忆及其原因。它不会删除任何东西。
+
+```bash
+geoplana migrate --dry-run   # 预览
+geoplana migrate             # 执行
+```
+
+`geoplana stats` 会输出 `durableScope`：
+
+- `shared` —— 位于 global 或 project scope 的持久记忆，之后每个会话都读得到
+- `locked` —— 符合共享条件却仍留在 session scope 的持久记忆，也就是 `geoplana migrate` 会搬走的那部分积压
+- `sessionOnly` —— 仍留在 session scope 的全部持久记忆，含那些本就不该共享的片段
 
 ## 配置
 

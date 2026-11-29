@@ -134,6 +134,16 @@ await check("stats --perf --event filter", ["stats", "--perf", "--event", "searc
 })
 await check("gc --dry-run", ["gc", "--dry-run"], (out) =>
   jsonOut(out).dryRun === true || "dry-run flag broken")
+await check("migrate --dry-run", ["migrate", "--dry-run"], (out) => {
+  const r = jsonOut(out)
+  return r.dryRun === true && Array.isArray(r.promoted) && Array.isArray(r.skipped) ||
+    "migrate dry-run broken"
+})
+await check("migrate", ["migrate"], (out) => {
+  const r = jsonOut(out)
+  return Array.isArray(r.promoted) && typeof r.attributedSessions === "number" ||
+    "migrate failed"
+})
 await check("doctor", ["doctor"], (out) =>
   jsonOut(out).upToDate === true && jsonOut(out).integrity === "ok" || "doctor failed")
 

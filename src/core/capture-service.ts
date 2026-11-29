@@ -6,9 +6,12 @@ import {
   type CaptureResult,
   type Episode,
   type Memory,
+  type SaveMemoryInput,
 } from "../types.js"
 import { DEFAULT_EXTRACTORS, type Extractor } from "./extractors.js"
 import type { MemoryService } from "./memory-service.js"
+import { projectDirOf, projectNamespace, scopeForType } from "./scope.js"
+import { statementIssue } from "./statement.js"
 import { contentHash, stripPrivate } from "./text.js"
 
 export class CaptureService {
@@ -79,11 +82,43 @@ export class CaptureService {
     if (parsed.extract && clean.length <= this.maxExtractChars) {
       for (const extractor of this.extractors) {
         for (const candidate of extractor(episode)) {
-          extracted.push(this.memories.save(candidate).memory)
+          extracted.push(this.memories.save(this.route(candidate, episode)).memory)
         }
       }
     }
 
     return { episode, deduplicated: false, extracted }
+  }
+
+  /**
+   * Route an extracted memory to the scope its durability deserves.
+   *
+   * Without this, every auto-extracted memory - including the decisions and
+   * preferences that are supposed to outlive the conversation - lands in the
+   * session namespace, where no later session can find it. Session scope
+   * keeps what belongs to the conversation (commands, file manifests,
+   * snapshots); decisions and preferences move to the project scope, which
+   * every session of that repository reads.
+   *
+   * A statement only leaves session scope when it is complete: a fragment
+   * promoted into a shared scope would be read by every future session.
+   */
+  private route(candidate: SaveMemoryInput, episode: Episode): SaveMemoryInput {
+    const scope = scopeForType(candidate.type)
+    if (scope === "session") return candidate
+    const projectDir = projectDirOf(episode.metadata)
+    // without project context there is nowhere project-scoped to put it
+    if (scope === "project" && !projectDir) return candidate
+    if (statementIssue(candidate.content)) return candidate
+    const namespace = scope === "global" ? "global" : projectNamespace(projectDir!)
+    return {
+      ...candidate,
+      namespace,
+      metadata: {
+        ...candidate.metadata,
+        scope,
+        ...(projectDir ? { projectDir } : {}),
+      },
+    }
   }
 }

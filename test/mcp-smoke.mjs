@@ -44,6 +44,22 @@ await call("memory_save", {
   importance: 0.9,
 })
 
+// namespace is optional: the server picks the scope that matches the type
+const scoped = await call("memory_save", {
+  type: "decision",
+  content: "scope default: decisions belong to the current project",
+})
+check(
+  "memory_save without a namespace picks the project scope",
+  typeof scoped.memory?.namespace === "string" &&
+    scoped.memory.namespace.startsWith("project:"),
+)
+check(
+  "an explicit namespace is still honoured",
+  (await call("memory_save", { namespace: "global", type: "fact", content: "explicit namespace" }))
+    .memory?.namespace === "global",
+)
+
 const bundle = await call("memory_context", { namespaces: ["global"] })
 check("context includes pinned memory", bundle.items.length === 1 && bundle.text.includes("JSON"))
 

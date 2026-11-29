@@ -4,6 +4,7 @@ import type { Storage } from "../storage/storage.js"
 import { CaptureService } from "./capture-service.js"
 import { ContextService } from "./context-service.js"
 import { MemoryService } from "./memory-service.js"
+import { MigrateService } from "./migrate-service.js"
 import { RetentionService } from "./retention-service.js"
 import { SearchService } from "./search-service.js"
 
@@ -14,6 +15,8 @@ export class Geoplana {
   readonly capture: CaptureService
   readonly context: ContextService
   readonly retention: RetentionService
+  /** re-scopes memories captured before the scope routing rules existed */
+  readonly migrate: MigrateService
   /** parsed configuration (recall intent, retention, capture limits, ...) */
   readonly config: Config
 
@@ -33,6 +36,7 @@ export class Geoplana {
     )
     this.context = new ContextService(storage)
     this.retention = new RetentionService(storage, cfg, join(geoplanaHome(), "backups"))
+    this.migrate = new MigrateService(storage)
   }
 
   close(): void {

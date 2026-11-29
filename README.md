@@ -119,10 +119,49 @@ geoplana stats            # storage usage, memory mix, namespace spread
 geoplana stats --perf     # plus per-event latency percentiles and outcome counters
 geoplana stats --perf --event search,hook:recall:hits   # only these metric events
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
+geoplana migrate [--dry-run]   # re-scope existing memories into the shared scope
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio
 geoplana hook <event>     # universal hook handler (called by agent hooks)
 ```
+
+## Memory scopes
+
+Every memory lives in one of three scopes. The scope decides who can read it.
+
+| scope | namespace | visible to | holds |
+|---|---|---|---|
+| global | `global` | every project and session | rules about how to work |
+| project | `project:<path>` | every session of that repository | decisions and preferences |
+| session | `session:<id>` | that one session | commands run, files changed, snapshots |
+
+A session reads `global` + its project + itself.
+
+Auto-extraction routes by durability, so a decision survives the conversation that produced it:
+
+- **decisions and preferences** the user stated go to the project scope
+- **instructions** go to the global scope
+- **facts, errors and context** stay in the session scope - they are the activity log, not shared knowledge
+
+Two rules keep the shared scopes clean:
+
+- only **complete statements** are promoted. A fragment ("改为复制 |") stays in the session scope, because a shared scope is read by every later session
+- only the **user's own words** are promoted. The agent narrating its work ("改为路径无关：...") documents a task, it does not decide.
+
+Project paths are normalized (`D:\repo` and `D:/repo` are one namespace), and the project directory is recorded on every captured episode.
+
+`geoplana migrate` applies the same rules to memories captured before the rules existed: it promotes the statements that qualify, normalizes project namespaces, and reports everything it skipped and why. It never deletes.
+
+```bash
+geoplana migrate --dry-run   # preview
+geoplana migrate             # apply
+```
+
+`geoplana stats` reports `durableScope`:
+
+- `shared` - durable memories in a global or project scope, read by every later session
+- `locked` - durable memories that qualify for sharing but still sit in a session scope. This is the backlog `geoplana migrate` would move
+- `sessionOnly` - every durable memory in a session scope, including the ones that do not qualify and are meant to stay there
 
 ## Configuration
 

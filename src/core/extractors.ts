@@ -1,4 +1,5 @@
 import type { Episode, SaveMemoryInput } from "../types.js"
+import { cleanStatement, isErrorFragment } from "./statement.js"
 
 /**
  * Deterministic structured extractors (Compact-Bench: mechanical extraction
@@ -6,6 +7,36 @@ import type { Episode, SaveMemoryInput } from "../types.js"
  * Each returns zero or more memory candidates derived from a raw episode.
  */
 export type Extractor = (episode: Episode) => SaveMemoryInput[]
+
+/**
+ * Roles whose text is the agent's own narration rather than the user's
+ * words. The keyword patterns below match any sentence that contains
+ * "decided" or "always" - including the agent documenting its own work
+ * ("改为路径无关：...") and quoted documentation. Only what the user said
+ * carries durable authority.
+ */
+const NON_USER_ROLES = new Set(["assistant", "tool", "system", "model"])
+
+const ROLE_PREFIX = /^(user|assistant|tool|system|model|unknown):/i
+
+/** The role that produced an episode, when the content carries one. */
+export function episodeRole(episode: Episode): string | undefined {
+  const meta = episode.metadata.role
+  if (typeof meta === "string" && meta.trim()) return meta.trim().toLowerCase()
+  const match = ROLE_PREFIX.exec(episode.content)
+  return match?.[1]?.toLowerCase()
+}
+
+/**
+ * Is this episode the user's own words? Episodes without role information
+ * count as the user's: a direct capture carries no role, and refusing to
+ * extract from it would silently disable the extractors.
+ */
+export function isUserVoice(episode: Episode): boolean {
+  const role = episodeRole(episode)
+  if (!role) return true
+  return !NON_USER_ROLES.has(role)
+}
 
 const DECISION_PATTERN =
   /(?:决定|改用|采用|选择|改为|换成|不再?用|decided?|decide to|we'?ll use|switch(?:ed)? to|let's go with)[：:，,\s]?(?<what>[^\n。；;]{4,300})/gi
@@ -86,6 +117,7 @@ export const toolEventExtractor: Extractor = (episode) => {
 /** message: decision statements expressed in natural language. */
 export const decisionExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
+  if (!isUserVoice(episode)) return []
   const out: SaveMemoryInput[] = []
   DECISION_PATTERN.lastIndex = 0
   let match = DECISION_PATTERN.exec(episode.content)
@@ -95,7 +127,9 @@ export const decisionExtractor: Extractor = (episode) => {
       out.push({
         namespace: episode.namespace,
         type: "decision",
-        content: match[0].trim(),
+        // markdown emphasis and code markers are stripped: the statement is
+        // stored as plain prose, so it reads the same in every surface
+        content: cleanStatement(match[0].trim()),
         summary: what.slice(0, 80),
         tags: ["auto:decision"],
         importance: 0.7,
@@ -108,18 +142,25 @@ export const decisionExtractor: Extractor = (episode) => {
   return out
 }
 
-/** message/tool_event: errors worth remembering as lessons. */
+/**
+ * message/tool_event: errors worth remembering as lessons.
+ *
+ * Only single-line reports are kept. Prose that merely mentions the word
+ * "error" - a code excerpt, a stack trace quoted in a message - matches the
+ * pattern but says nothing worth remembering.
+ */
 export const errorExtractor: Extractor = (episode) => {
   if (episode.kind === "compaction_snapshot") return []
+  if (!isUserVoice(episode)) return []
   const out: SaveMemoryInput[] = []
   ERROR_PATTERN.lastIndex = 0
   const match = ERROR_PATTERN.exec(episode.content)
   const err = match?.groups?.err?.trim()
-  if (err && err.length >= 10) {
+  if (err && isErrorFragment(err)) {
     out.push({
       namespace: episode.namespace,
       type: "error",
-      content: err.slice(0, 300),
+      content: cleanStatement(err).slice(0, 300),
       tags: ["auto:error"],
       importance: 0.55,
       sourceEpisodeId: episode.id,
@@ -135,6 +176,7 @@ const PREFERENCE_PATTERN =
 
 export const preferenceExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
+  if (!isUserVoice(episode)) return []
   const out: SaveMemoryInput[] = []
   PREFERENCE_PATTERN.lastIndex = 0
   let match = PREFERENCE_PATTERN.exec(episode.content)
@@ -144,7 +186,7 @@ export const preferenceExtractor: Extractor = (episode) => {
       out.push({
         namespace: episode.namespace,
         type: "preference",
-        content: rule,
+        content: cleanStatement(rule),
         summary: rule.slice(0, 80),
         tags: ["auto:preference"],
         importance: 0.65,

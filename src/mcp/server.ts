@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import type { Geoplana } from "../core/geoplana.js"
+import { projectNamespace } from "../core/scope.js"
 import {
   CaptureInputSchema,
   ContextInputSchema,
@@ -14,6 +15,20 @@ import { APP_VERSION } from "../version.js"
 
 function json(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] }
+}
+
+/**
+ * Where a memory lands when the agent does not name a scope.
+ *
+ * Agents used to invent namespaces ("project:my-repo", "project:/some/path"),
+ * and every variant was a namespace of its own - a memory saved under a
+ * guessed name was invisible to the next session. The server knows the
+ * project it was launched for, so it picks the scope itself: rules about how
+ * to work are global, everything else belongs to this project.
+ */
+function defaultNamespace(type: string): string {
+  if (type === "instruction") return "global"
+  return projectNamespace(process.cwd())
 }
 
 /** MCP tool surface. Keep tool names stable: adapters and agents depend on them. */
@@ -30,10 +45,21 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Store a memory (fact/preference/decision/context/instruction/error). " +
         "Duplicates merge automatically; use `supersedes` to replace an outdated memory. " +
         "If the result contains `conflicts`, present them to the user and let " +
-        "them decide, then call memory_resolve with their choice.",
-      inputSchema: SaveMemoryInputSchema.shape,
+        "them decide, then call memory_resolve with their choice. " +
+        "namespace is optional: omit it and the server picks the scope that " +
+        "matches the type (global for instructions, this project otherwise).",
+      inputSchema: {
+        ...SaveMemoryInputSchema.shape,
+        namespace: z.string().min(1).optional(),
+      },
     },
-    async (args) => json(geoplana.memories.save(args)),
+    async (args) =>
+      json(
+        geoplana.memories.save({
+          ...args,
+          namespace: args.namespace ?? defaultNamespace(args.type),
+        }),
+      ),
   )
 
   server.registerTool(

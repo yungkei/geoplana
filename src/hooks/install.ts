@@ -29,6 +29,7 @@ This environment uses geoplana for persistent memory (MCP server: \`geoplana\`).
 - Long-term memories are injected at session start; treat them as ground truth unless the user says otherwise.
 - BEFORE making architectural/tooling decisions, call \`memory_search\` to check for prior decisions and preferences.
 - WHEN the user makes a decision, states a preference, or corrects a mistake, call \`memory_save\`.
+- Scope a memory by how long it should live: omit \`namespace\` and the server picks it — \`global\` for rules about how to work, this project for decisions and preferences about one repository, and pass \`session:<id>\` explicitly for what happened in this conversation.
 - If \`memory_save\` returns \`conflicts\`, present them to the user and let them decide; then call \`memory_resolve\` with their choice (keep-new / keep-old / keep-both).
 - For storage usage, latency percentiles and recall outcome counters (zero-hit rate), call \`memory_stats\` with perf=true.
 - Wrap anything private in \`<private>...</private>\` — it is never stored.

@@ -5,6 +5,7 @@ import type { Config } from "../config.js"
 import type { Storage } from "../storage/storage.js"
 import type { Episode, Memory } from "../types.js"
 import { APP_VERSION } from "../version.js"
+import { sharingBlock } from "./promotion.js"
 
 const DAY_MS = 86_400_000
 
@@ -21,6 +22,16 @@ export interface RetentionStats {
   memoryTypes: Record<string, number>
   /** active memories per namespace kind (global/project/session/other) */
   namespaceKinds: Record<string, number>
+  /**
+   * Durable memories (decisions, preferences, instructions) and where they
+   * live:
+   * - shared: in a global or project scope, so every later session reads them
+   * - locked: in a session scope but qualifying for sharing - the backlog
+   *   `geoplana migrate` would move
+   * - sessionOnly: every durable memory still in a session scope, including
+   *   the ones that do not qualify and are meant to stay there
+   */
+  durableScope: { shared: number; locked: number; sessionOnly: number }
   episodes: number
   compressedEpisodes: number
   hotEpisodes: number
@@ -62,6 +73,21 @@ export class RetentionService {
     private readonly backupDir: string,
   ) {}
 
+  /**
+   * Where the durable memories live, and how many of them are stuck.
+   *
+   * "locked" counts only the memories that qualify for sharing - the ones
+   * `geoplana migrate` would move. Counting every session-scoped decision
+   * would report the fragments that are meant to stay as a backlog, which
+   * would be a lie: those are not waiting to be promoted.
+   */
+  private durableScope(): { shared: number; locked: number; sessionOnly: number } {
+    const counts = this.storage.durableScopeCounts()
+    const sessionDurable = this.storage.listSessionDurableMemories()
+    const locked = sessionDurable.filter((m) => sharingBlock(this.storage, m) === null).length
+    return { shared: counts.shared, locked, sessionOnly: counts.sessionOnly }
+  }
+
   stats(): RetentionStats {
     const counts = this.storage.tableCounts()
     const oldest = this.storage.oldestTimestamps()
@@ -79,6 +105,7 @@ export class RetentionService {
         counts.memories > 0 ? Math.round((neverAccessed / counts.memories) * 100) / 100 : 0,
       memoryTypes: this.storage.memoryTypeCounts(),
       namespaceKinds: this.storage.namespaceKindCounts(),
+      durableScope: this.durableScope(),
       episodes: counts.episodes,
       compressedEpisodes: counts.compressedEpisodes,
       hotEpisodes: counts.episodes - counts.compressedEpisodes,

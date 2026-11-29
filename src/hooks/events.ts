@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
+import { recallNamespaces } from "../core/scope.js"
 
 // ---------------------------------------------------------------------------
 // Universal hook protocol
@@ -40,12 +41,15 @@ export interface HookResult {
   json?: Record<string, unknown>
 }
 
-/** Derive the namespace set for a session. */
+/**
+ * Derive the namespace set for a session: global + project + this session.
+ *
+ * The project namespace is normalized, so the same repository resolves to
+ * one namespace no matter which agent reported it or which separator it
+ * used.
+ */
 export function namespacesFor(projectDir?: string, sessionId?: string): string[] {
-  const ns = ["global"]
-  if (projectDir) ns.push(`project:${projectDir}`)
-  if (sessionId) ns.push(`session:${sessionId}`)
-  return ns
+  return recallNamespaces(projectDir, sessionId)
 }
 
 /**

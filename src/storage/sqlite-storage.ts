@@ -286,6 +286,13 @@ export class SqliteStorage implements Storage {
       .run(newId, Date.now(), oldId)
   }
 
+  moveMemoryToNamespace(id: string, namespace: string): boolean {
+    const info = this.db
+      .prepare(`UPDATE memories SET namespace = ?, updated_at = ? WHERE id = ?`)
+      .run(namespace, Date.now(), id)
+    return info.changes > 0
+  }
+
   touchMemory(id: string): void {
     this.db
       .prepare(
@@ -423,6 +430,28 @@ export class SqliteStorage implements Storage {
       .prepare(`SELECT * FROM episodes ${where} ORDER BY created_at DESC LIMIT ?`)
       .all(...params, filter.limit ?? 100) as EpisodeRow[]
     return rows.map(rowToEpisode)
+  }
+
+  sessionProjectMap(): Array<{ sessionId: string; projectDir: string }> {
+    // the project directory travels in the episode metadata, so a session can
+    // be attributed to a project even when its memories were written before
+    // the routing rules existed
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, json_extract(metadata, '$.projectDir') AS projectDir
+         FROM episodes
+         WHERE session_id IS NOT NULL
+           AND json_extract(metadata, '$.projectDir') IS NOT NULL
+         ORDER BY created_at DESC`,
+      )
+      .all() as Array<{ session_id: string; projectDir: string }>
+    // newest attribution wins: a session that moved between projects keeps
+    // its latest project
+    const map = new Map<string, string>()
+    for (const row of rows) {
+      if (!map.has(row.session_id)) map.set(row.session_id, row.projectDir)
+    }
+    return [...map].map(([sessionId, projectDir]) => ({ sessionId, projectDir }))
   }
 
   searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[] {
@@ -594,6 +623,34 @@ export class SqliteStorage implements Storage {
       )
       .all() as Array<{ kind: string; n: number }>
     return Object.fromEntries(rows.map((r) => [r.kind, r.n]))
+  }
+
+  durableScopeCounts(): { shared: number; sessionOnly: number } {
+    const row = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN namespace = 'global' OR namespace LIKE 'project:%' THEN 1 ELSE 0 END)
+             AS shared,
+           SUM(CASE WHEN namespace LIKE 'session:%' THEN 1 ELSE 0 END) AS sessionOnly
+         FROM memories
+         WHERE superseded_by IS NULL
+           AND type IN ('decision', 'preference', 'instruction')`,
+      )
+      .get() as { shared: number | null; sessionOnly: number | null }
+    return { shared: row.shared ?? 0, sessionOnly: row.sessionOnly ?? 0 }
+  }
+
+  listSessionDurableMemories(): Memory[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories m
+         WHERE superseded_by IS NULL
+           AND namespace LIKE 'session:%'
+           AND type IN ('decision', 'preference', 'instruction')
+         ORDER BY m.updated_at DESC`,
+      )
+      .all() as MemoryRow[]
+    return rows.map(rowToMemory)
   }
 
   oldestTimestamps(): { episode: number | null; memory: number | null } {

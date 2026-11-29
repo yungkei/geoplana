@@ -1,5 +1,6 @@
 import type { Geoplana } from "../core/geoplana.js"
 import { classifyIntent } from "../core/intent.js"
+import { normalizeProjectDir } from "../core/scope.js"
 import {
   COMPACTION_TEMPLATE,
   type HookEvent,
@@ -24,10 +25,15 @@ export function handleEvent(p: Geoplana, event: HookEvent, payload: HookPayload)
 
 function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
   const sessionNs = `session:${payload.sessionId ?? "unknown"}`
+  // the project directory is recorded on every episode: it is what lets a
+  // later session find this project's memories, and what lets a migration
+  // attribute memories that were captured before the project was known
+  const projectDir = payload.projectDir ? normalizeProjectDir(payload.projectDir) : undefined
+  const meta = { agent: payload.agent, ...(projectDir ? { projectDir } : {}) }
   const namespaces =
     payload.namespaces && payload.namespaces.length > 0
       ? payload.namespaces
-      : namespacesFor(payload.projectDir, payload.sessionId)
+      : namespacesFor(projectDir, payload.sessionId)
 
   switch (event) {
     case "session-start": {
@@ -44,7 +50,7 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           sessionId: payload.sessionId,
           kind: "message",
           content: `user: ${userText}`,
-          metadata: { agent: payload.agent },
+          metadata: { ...meta, role: "user" },
           extract: true,
         })
       }
@@ -85,7 +91,9 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           sessionId: payload.sessionId,
           kind: "message",
           content: `${m.role ?? "unknown"}: ${m.text}`,
-          metadata: { agent: payload.agent },
+          // the role decides whether a sentence is the user's own statement
+          // (durable) or the agent's narration (a work log)
+          metadata: { ...meta, role: m.role ?? "unknown" },
           extract: true,
         })
         captured++
@@ -100,7 +108,7 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
             command: t.command,
           })}`,
           metadata: {
-            agent: payload.agent,
+            ...meta,
             tool: t.tool,
             files: t.files,
             command: t.command,
@@ -122,8 +130,7 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           kind: "compaction_snapshot",
           content: transcript,
           metadata: {
-            agent: payload.agent,
-            projectDir: payload.projectDir,
+            ...meta,
             tokens: Math.ceil(transcript.length / 4),
           },
           extract: true,
@@ -141,7 +148,7 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
         sessionId: payload.sessionId,
         kind: "note",
         content: `session ${payload.sessionId ?? "unknown"} ended at ${new Date().toISOString()}`,
-        metadata: { agent: payload.agent, event: "session-end" },
+        metadata: { ...meta, event: "session-end" },
         extract: false,
       })
       return { json: { noted: true } }

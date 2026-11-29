@@ -66,6 +66,8 @@ export interface Storage {
   listMemories(filter: MemoryFilter): Memory[]
   findMemoryByHash(namespace: string, contentHash: string): Memory | null
   supersede(oldId: string, newId: string): void
+  /** move a memory to another namespace (scope migration) */
+  moveMemoryToNamespace(id: string, namespace: string): boolean
   touchMemory(id: string): void
   bumpImportance(id: string, delta: number): void
   searchMemories(query: string, filter: MemoryFilter): SearchRow[]
@@ -76,6 +78,12 @@ export interface Storage {
   findEpisodeByHash(contentHash: string): Episode | null
   listEpisodes(filter: EpisodeFilter): Episode[]
   searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[]
+  /**
+   * Project attribution per session, derived from the projectDir recorded on
+   * episodes. This is what makes a session's memories attributable to a
+   * project - and therefore movable into a shared scope.
+   */
+  sessionProjectMap(): Array<{ sessionId: string; projectDir: string }>
 
   // -- retention lifecycle ---------------------------------------------------
   listHotEpisodesOlderThan(cutoffMs: number, kinds: EpisodeKind[], limit: number): Episode[]
@@ -98,6 +106,14 @@ export interface Storage {
    * names are deliberately not exposed: they can contain local paths.
    */
   namespaceKindCounts(): Record<string, number>
+  /**
+   * Durable memories (decisions, preferences, instructions) split by whether
+   * they live in a shared scope (global / project) or are locked in a
+   * session. This is the cross-session promise, measured.
+   */
+  durableScopeCounts(): { shared: number; sessionOnly: number }
+  /** durable memories still sitting in a session scope */
+  listSessionDurableMemories(): Memory[]
   oldestTimestamps(): { episode: number | null; memory: number | null }
   integrityCheck(): string
   schemaVersion(): number
