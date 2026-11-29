@@ -54,7 +54,10 @@ const RULES: IntentRule[] = [
   },
   {
     intent: "decision",
-    boostTypes: ["decision"],
+    // decisions and migrations are often recorded as context, not as
+    // decision memories - boost both, otherwise a correct context memory
+    // gets pushed below unrelated decision-type hits
+    boostTypes: ["decision", "context"],
     pattern:
       /\b(why|decisions?|decided|choose|chose|choosing|choices?|instead of|rather than|trade-?offs?|compar(e|ed|ison)|versus|vs\.?|switch(ed|ing)? to|migrat(e|ed|ion)|adopt(ed)?|settle[d]? on|go with)\b|为什么|为何|决定|选择|改成|切换|迁移|对比|比较|采用/i,
   },

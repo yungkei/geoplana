@@ -46,13 +46,24 @@ describe("runBench", () => {
       // intent boost must never hide a memory: never worse than baseline
       expect(report.intent.recallAt5).toBeGreaterThanOrEqual(report.baseline.recallAt5)
       expect(report.intent.mrr).toBeGreaterThanOrEqual(report.baseline.mrr)
+      // and it must actually earn its place on the intent probe (q13)
+      expect(report.intent.recallAt1).toBeGreaterThan(report.baseline.recallAt1)
 
-      // semantic-gap track: present, and measurably harder for plain FTS
+      // semantic-gap track: present, and measurably harder at rank 1 even
+      // after query expansion closes the top-5 gap
       expect(report.dataset.gapCases).toBeGreaterThan(0)
       expect(report.semanticGap.baseline.cases).toHaveLength(report.dataset.gapCases)
-      expect(report.semanticGap.baseline.recallAt5).toBeLessThan(report.baseline.recallAt5)
+      expect(report.semanticGap.baseline.recallAt1).toBeLessThan(report.baseline.recallAt1)
+      expect(report.semanticGap.baseline.recallAt5).toBeGreaterThanOrEqual(0.75)
       expect(report.semanticGap.intent.recallAt5).toBeGreaterThanOrEqual(
         report.semanticGap.baseline.recallAt5,
+      )
+      // query expansion must never make a track worse, and must visibly
+      // help the semantic-gap track - that is the regression gate
+      expect(report.baseline.recallAt5).toBeGreaterThanOrEqual(report.expansionOff.recallAt5)
+      expect(report.baseline.mrr).toBeGreaterThanOrEqual(report.expansionOff.mrr)
+      expect(report.semanticGap.baseline.recallAt5).toBeGreaterThan(
+        report.semanticGap.expansionOff.recallAt5,
       )
     } finally {
       storage.close()

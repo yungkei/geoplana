@@ -75,6 +75,63 @@ export const BENCH_GAP_CASES: BenchCase[] = [
     query: "缓存层为什么要换成 Valkey",
     expect: ["m2"],
   },
+  // Generalization probes, written after the expansion dictionary existed:
+  // paraphrase-heavy queries over the same fixture, using vocabulary the
+  // dictionary is not required to contain verbatim. The truly
+  // out-of-vocabulary controls are p17/p18 at the end of this list.
+  {
+    id: "p9",
+    query: "月度固定窗口还是滚动发布",
+    expect: ["m1"],
+  },
+  {
+    id: "p10",
+    query: "代码风格里的空格约定",
+    expect: ["m3"],
+  },
+  {
+    id: "p11",
+    query: "上线前要做哪些检查",
+    expect: ["m5"],
+  },
+  {
+    id: "p12",
+    query: "预发布环境跑完再打标签",
+    expect: ["m15"],
+  },
+  {
+    id: "p13",
+    query: "账单服务改成事件驱动了吗",
+    expect: ["m11"],
+  },
+  {
+    id: "p14",
+    query: "报表用的只读副本在哪个区",
+    expect: ["m7"],
+  },
+  {
+    id: "p15",
+    query: "搜索后端最终选了哪种方案",
+    expect: ["m14"],
+  },
+  {
+    id: "p16",
+    query: "重试队列的指标接到哪了",
+    expect: ["m12"],
+  },
+  // Out-of-vocabulary controls: no shared grams, no dictionary entry, no
+  // paraphrase bridge. These are the class a semantic (embedding) layer has
+  // to close - they keep the gap track meaningful for the 1.2.0 roadmap.
+  {
+    id: "p17",
+    query: "续费提醒什么时候发",
+    expect: ["m17"],
+  },
+  {
+    id: "p18",
+    query: "离线备份保留几份快照",
+    expect: ["m18"],
+  },
 ]
 
 export const BENCH_DATASET: BenchDataset = {
@@ -163,6 +220,26 @@ export const BENCH_DATASET: BenchDataset = {
       type: "preference",
       content: "代码评审时优先检查错误处理路径而不是主流程",
     },
+    {
+      id: "m17",
+      type: "fact",
+      content: "Customer renewal reminders are sent 14 days before the contract expires",
+    },
+    {
+      id: "m18",
+      type: "fact",
+      content: "The offline backup job rotates daily and keeps seven snapshots on the NAS",
+    },
+    {
+      id: "m19",
+      type: "fact",
+      content: "The checkout service runs on a dedicated cluster",
+    },
+    {
+      id: "m20",
+      type: "decision",
+      content: "The checkout service runs on a dedicated cluster instead of the shared one",
+    },
   ],
   cases: [
     {
@@ -224,6 +301,13 @@ export const BENCH_DATASET: BenchDataset = {
       id: "q12",
       query: "rules about committing generated build artifacts",
       expect: ["m4"],
+    },
+    {
+      // intent probe: m19 (fact) and m20 (decision) cover the same words,
+      // so only the intent boost can put the decision memory first
+      id: "q13",
+      query: "why does the checkout service run on a dedicated cluster",
+      expect: ["m20"],
     },
   ],
 }

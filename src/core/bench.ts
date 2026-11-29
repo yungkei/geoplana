@@ -30,22 +30,28 @@ export interface BenchModeReport {
 
 export interface BenchReport {
   dataset: { memories: number; cases: number; gapCases: number }
+  /** expansion on, no intent boost */
   baseline: BenchModeReport
   /** same queries with recall intent recognition boosting matching types */
   intent: BenchModeReport
+  /** same queries with query expansion disabled (plain lexical matching) */
+  expansionOff: BenchModeReport
   delta: { recallAt1: number; recallAt3: number; recallAt5: number; mrr: number }
   /**
    * Semantic-gap track: paraphrase / cross-lingual / conceptual probes.
-   * Expected to score far below the main tracks for pure FTS; the gap
-   * quantifies the case for query expansion or optional embeddings.
+   * The expansion-off mode is the honest pre-expansion baseline; the gap
+   * quantifies what lexical matching cannot reach and what an optional
+   * embedding layer would still have to close.
    */
-  semanticGap: { baseline: BenchModeReport; intent: BenchModeReport }
+  semanticGap: { baseline: BenchModeReport; intent: BenchModeReport; expansionOff: BenchModeReport }
 }
 
 /**
  * Search-quality benchmark: seeds the bundled dataset into a fresh store and
- * scores every query twice — plain FTS ranking and the intent-boosted variant
- * — so search changes can be evaluated for regressions before release.
+ * scores every query in three modes — plain lexical matching (expansion
+ * off), the shipped configuration (expansion on) and the intent-boosted
+ * variant — so search changes can be evaluated for regressions before
+ * release.
  */
 export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET): BenchReport {
   const now = Date.now()
@@ -72,10 +78,16 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
   }
 
   const search = new SearchService(storage)
-  const runCases = (cases: BenchCase[], useIntent: boolean): BenchModeReport => {
+  const plainSearch = new SearchService(storage, { expansion: false })
+  const runCases = (
+    cases: BenchCase[],
+    useIntent: boolean,
+    useExpansion = true,
+  ): BenchModeReport => {
+    const service = useExpansion ? search : plainSearch
     const results: BenchCaseResult[] = cases.map((c) => {
       const profile = useIntent ? classifyIntent(c.query) : { intent: "lookup" as const }
-      const hits = search.search({
+      const hits = service.search({
         query: c.query,
         namespaces: ["bench"],
         limit: 10,
@@ -93,8 +105,10 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
 
   const baseline = runCases(dataset.cases, false)
   const intent = runCases(dataset.cases, true)
+  const expansionOff = runCases(dataset.cases, false, false)
   const gapBaseline = runCases(BENCH_GAP_CASES, false)
   const gapIntent = runCases(BENCH_GAP_CASES, true)
+  const gapExpansionOff = runCases(BENCH_GAP_CASES, false, false)
   return {
     dataset: {
       memories: dataset.memories.length,
@@ -103,13 +117,18 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
     },
     baseline,
     intent,
+    expansionOff,
     delta: {
       recallAt1: round4(intent.recallAt1 - baseline.recallAt1),
       recallAt3: round4(intent.recallAt3 - baseline.recallAt3),
       recallAt5: round4(intent.recallAt5 - baseline.recallAt5),
       mrr: round4(intent.mrr - baseline.mrr),
     },
-    semanticGap: { baseline: gapBaseline, intent: gapIntent },
+    semanticGap: {
+      baseline: gapBaseline,
+      intent: gapIntent,
+      expansionOff: gapExpansionOff,
+    },
   }
 }
 
