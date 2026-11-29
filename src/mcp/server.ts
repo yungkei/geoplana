@@ -131,6 +131,46 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     async (args) => json(geoplana.context.build(args)),
   )
 
+  server.registerTool(
+    "memory_stats",
+    {
+      description:
+        "Storage usage and retention status. With perf=true, also returns " +
+        "latency percentiles (p50/p95/p99) per hook/search/capture event.",
+      inputSchema: {
+        perf: z.boolean().default(false),
+        days: z.number().int().min(1).max(365).default(30),
+      },
+    },
+    async ({ perf, days }) => {
+      const stats = geoplana.retention.stats()
+      if (!perf) return json(stats)
+      const { aggregateMetrics } = await import("../core/metrics.js")
+      const rows = geoplana.storage.metricsSince(Date.now() - days * 86_400_000)
+      return json({ ...stats, perf: aggregateMetrics(rows) })
+    },
+  )
+
+  server.registerTool(
+    "memory_bench",
+    {
+      description:
+        "Run the bundled search-quality benchmark on a fresh in-memory store " +
+        "(Recall@k, MRR; baseline vs intent boost). Does not touch live data.",
+      inputSchema: {},
+    },
+    async () => {
+      const { runBench } = await import("../core/bench.js")
+      const { createMemoryStorage } = await import("../storage/index.js")
+      const storage = createMemoryStorage()
+      try {
+        return json(runBench(storage))
+      } finally {
+        storage.close()
+      }
+    },
+  )
+
   return server
 }
 

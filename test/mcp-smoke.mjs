@@ -30,8 +30,8 @@ const call = async (tool, args) => {
 
 const tools = await client.listTools()
 check(
-  "9 tools registered",
-  tools.tools.length === 9 &&
+  "11 tools registered",
+  tools.tools.length === 11 &&
     tools.tools.every((t) => t.name.startsWith("memory_")),
 )
 
@@ -69,6 +69,20 @@ const resolveErr = await client
   .then((r) => r.isError)
   .catch(() => true)
 check("resolve with unknown ids errors cleanly", resolveErr === true)
+
+const stats = await call("memory_stats", { perf: true, days: 30 })
+check(
+  "stats reports storage and perf array",
+  typeof stats.memories === "number" && Array.isArray(stats.perf),
+)
+
+const bench = await call("memory_bench", {})
+check(
+  "bench returns both modes with mrr",
+  bench.dataset.cases > 0 &&
+    typeof bench.baseline.mrr === "number" &&
+    typeof bench.intent.mrr === "number",
+)
 
 await client.close()
 rmSync(home, { recursive: true, force: true })

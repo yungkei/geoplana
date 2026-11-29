@@ -48,7 +48,7 @@
 - **生命周期管理**：热/温/冷三层留存（gzip 压缩 + 归档导出），存储配额，遗忘曲线淘汰
 - **使用保障**：`geoplana setup` 向 agent 指令文件（AGENTS.md / CLAUDE.md）写入记忆协议，告诉它何时检索、何时保存、冲突如何处理
 - **冲突决策**：`memory_save` 发现相似记忆时返回 `conflicts` 而非静默覆盖；agent 向用户确认后调用 `memory_resolve`（keep-new / keep-old / keep-both）
-- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve`
+- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats` / `memory_bench`
 
 ## 安装
 
