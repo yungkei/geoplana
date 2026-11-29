@@ -63,6 +63,26 @@ describe("instrumentation", () => {
     expect(events).toContain("hook:recall")
     expect(events).toContain("capture")
   })
+
+  it("recall records outcome hits (including zero-hit outcomes)", () => {
+    const p = makePlanaria()
+    handleEvent(p, "recall", { sessionId: "s1", userText: "short" })
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "the release pipeline uses rolling releases",
+      importance: 0.6,
+    })
+    handleEvent(p, "recall", {
+      sessionId: "s1",
+      userText: "rolling releases in the release pipeline",
+    })
+    const outcomes = p.storage.metricsSince(0, "hook:recall:hits")
+    expect(outcomes).toHaveLength(2)
+    const values = outcomes.map((r) => r.durationMs).sort()
+    expect(values[0]).toBe(0) // short text: zero-hit outcome
+    expect(values[1]).toBeGreaterThan(0) // matching memory found
+  })
 })
 
 describe("aggregateMetrics", () => {
@@ -84,6 +104,21 @@ describe("aggregateMetrics", () => {
     const capture = summary.find((s) => s.event === "capture")!
     expect(capture.count).toBe(1)
     expect(capture.p99).toBe(7)
+    expect(capture.zeros).toBe(0)
+    expect(search.zeros).toBe(0)
+  })
+
+  it("counts zero-valued samples (outcome counters like recall hits)", () => {
+    const rows: MetricRow[] = [
+      { id: 1, event: "hook:recall:hits", durationMs: 0, createdAt: 1 },
+      { id: 2, event: "hook:recall:hits", durationMs: 2, createdAt: 2 },
+      { id: 3, event: "hook:recall:hits", durationMs: 0, createdAt: 3 },
+      { id: 4, event: "hook:recall:hits", durationMs: 3, createdAt: 4 },
+    ]
+    const [summary] = aggregateMetrics(rows)
+    expect(summary?.count).toBe(4)
+    expect(summary?.zeros).toBe(2)
+    expect(summary?.mean).toBeCloseTo(1.25, 2)
   })
 
   it("returns an empty list for no samples", () => {

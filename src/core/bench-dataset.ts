@@ -27,6 +27,55 @@ export interface BenchDataset {
   cases: BenchCase[]
 }
 
+/**
+ * Semantic-gap probes: paraphrase / cross-lingual / conceptual queries whose
+ * targets share little or no vocabulary with the query. FTS misses most of
+ * these by design; the track exists to quantify that gap over time and to
+ * evaluate future fixes (query expansion, optional embeddings) with data.
+ */
+export const BENCH_GAP_CASES: BenchCase[] = [
+  {
+    id: "p1",
+    query: "the warehouse sync keeps timing out",
+    expect: ["m9"],
+  },
+  {
+    id: "p2",
+    query: "the compile step is broken since the upgrade",
+    expect: ["m10"],
+  },
+  {
+    id: "p3",
+    query: "what is the database connection pool limit",
+    expect: ["m13"],
+  },
+  {
+    id: "p4",
+    query: "how to prepare this machine for coding",
+    expect: ["m6"],
+  },
+  {
+    id: "p5",
+    query: "where should I look when reviewing a pull request",
+    expect: ["m16"],
+  },
+  {
+    id: "p6",
+    query: "deployment frequency strategy for the web tier",
+    expect: ["m1"],
+  },
+  {
+    id: "p7",
+    query: "published artifacts must not be checked in",
+    expect: ["m4"],
+  },
+  {
+    id: "p8",
+    query: "缓存层为什么要换成 Valkey",
+    expect: ["m2"],
+  },
+]
+
 export const BENCH_DATASET: BenchDataset = {
   memories: [
     {

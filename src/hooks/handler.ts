@@ -48,7 +48,10 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           extract: true,
         })
       }
-      if (userText.trim().length < 8) return { json: { hits: 0 } }
+      if (userText.trim().length < 8) {
+        p.storage.recordMetric("hook:recall:hits", 0)
+        return { json: { hits: 0 } }
+      }
       // intent recognition: classify the prompt, soft-boost matching types
       const profile = classifyIntent(userText)
       const recall = p.config.recall
@@ -59,6 +62,9 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
         includeEpisodes: false,
         boostTypes: recall.intent ? profile.boostTypes : undefined,
       })
+      // outcome metric: hits per recall — the zero-hit rate over time is the
+      // real-world signal for/against semantic search investments
+      p.storage.recordMetric("hook:recall:hits", hits.length)
       if (hits.length === 0) return { json: { hits: 0, intent: profile.intent } }
       const lines = hits.map((h) => `- ${h.memory?.summary ?? h.snippet}`).join("\n")
       return {

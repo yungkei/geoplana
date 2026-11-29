@@ -46,6 +46,14 @@ describe("runBench", () => {
       // intent boost must never hide a memory: never worse than baseline
       expect(report.intent.recallAt5).toBeGreaterThanOrEqual(report.baseline.recallAt5)
       expect(report.intent.mrr).toBeGreaterThanOrEqual(report.baseline.mrr)
+
+      // semantic-gap track: present, and measurably harder for plain FTS
+      expect(report.dataset.gapCases).toBeGreaterThan(0)
+      expect(report.semanticGap.baseline.cases).toHaveLength(report.dataset.gapCases)
+      expect(report.semanticGap.baseline.recallAt5).toBeLessThan(report.baseline.recallAt5)
+      expect(report.semanticGap.intent.recallAt5).toBeGreaterThanOrEqual(
+        report.semanticGap.baseline.recallAt5,
+      )
     } finally {
       storage.close()
     }

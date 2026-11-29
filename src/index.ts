@@ -1,6 +1,6 @@
 export { type Config, geoplanaHome, loadConfig } from "./config.js"
-export { runBench } from "./core/bench.js"
 export type { BenchReport } from "./core/bench.js"
+export { runBench } from "./core/bench.js"
 export { BENCH_DATASET } from "./core/bench-dataset.js"
 export { CaptureService } from "./core/capture-service.js"
 export { ContextService } from "./core/context-service.js"

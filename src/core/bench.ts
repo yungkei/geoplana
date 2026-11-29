@@ -1,6 +1,11 @@
 import type { Storage } from "../storage/storage.js"
 import type { Memory } from "../types.js"
-import { BENCH_DATASET, type BenchDataset } from "./bench-dataset.js"
+import {
+  BENCH_DATASET,
+  BENCH_GAP_CASES,
+  type BenchCase,
+  type BenchDataset,
+} from "./bench-dataset.js"
 import { classifyIntent } from "./intent.js"
 import { SearchService } from "./search-service.js"
 import { contentHash } from "./text.js"
@@ -24,11 +29,17 @@ export interface BenchModeReport {
 }
 
 export interface BenchReport {
-  dataset: { memories: number; cases: number }
+  dataset: { memories: number; cases: number; gapCases: number }
   baseline: BenchModeReport
   /** same queries with recall intent recognition boosting matching types */
   intent: BenchModeReport
   delta: { recallAt1: number; recallAt3: number; recallAt5: number; mrr: number }
+  /**
+   * Semantic-gap track: paraphrase / cross-lingual / conceptual probes.
+   * Expected to score far below the main tracks for pure FTS; the gap
+   * quantifies the case for query expansion or optional embeddings.
+   */
+  semanticGap: { baseline: BenchModeReport; intent: BenchModeReport }
 }
 
 /**
@@ -61,8 +72,8 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
   }
 
   const search = new SearchService(storage)
-  const run = (useIntent: boolean): BenchModeReport => {
-    const cases: BenchCaseResult[] = dataset.cases.map((c) => {
+  const runCases = (cases: BenchCase[], useIntent: boolean): BenchModeReport => {
+    const results: BenchCaseResult[] = cases.map((c) => {
       const profile = useIntent ? classifyIntent(c.query) : { intent: "lookup" as const }
       const hits = search.search({
         query: c.query,
@@ -77,13 +88,19 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
       })
       return { id: c.id, query: c.query, expect: c.expect, ranks }
     })
-    return score(cases)
+    return score(results)
   }
 
-  const baseline = run(false)
-  const intent = run(true)
+  const baseline = runCases(dataset.cases, false)
+  const intent = runCases(dataset.cases, true)
+  const gapBaseline = runCases(BENCH_GAP_CASES, false)
+  const gapIntent = runCases(BENCH_GAP_CASES, true)
   return {
-    dataset: { memories: dataset.memories.length, cases: dataset.cases.length },
+    dataset: {
+      memories: dataset.memories.length,
+      cases: dataset.cases.length,
+      gapCases: BENCH_GAP_CASES.length,
+    },
     baseline,
     intent,
     delta: {
@@ -92,6 +109,7 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
       recallAt5: round4(intent.recallAt5 - baseline.recallAt5),
       mrr: round4(intent.mrr - baseline.mrr),
     },
+    semanticGap: { baseline: gapBaseline, intent: gapIntent },
   }
 }
 

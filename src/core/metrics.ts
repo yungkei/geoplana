@@ -8,6 +8,8 @@ export interface PerfSummary {
   p95: number
   p99: number
   max: number
+  /** samples with value 0 — e.g. the zero-hit share for outcome counters */
+  zeros: number
 }
 
 /** nearest-rank percentile on a sorted-ascending sample list */
@@ -40,6 +42,7 @@ export function aggregateMetrics(rows: MetricRow[]): PerfSummary[] {
         p95: percentile(sorted, 95),
         p99: percentile(sorted, 99),
         max: sorted.length > 0 ? sorted[sorted.length - 1]! : 0,
+        zeros: sorted.filter((d) => d === 0).length,
       }
     })
     .sort((a, b) => a.event.localeCompare(b.event))
