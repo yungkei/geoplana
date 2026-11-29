@@ -509,12 +509,14 @@ const main = defineCommand({
     doctor,
     hook,
     setup,
-    install: setup, // backward-compatible alias
+    // note: no `install` alias - project convention is `setup` (see README)
   },
 })
 
-// citty's help renders only name/description/version, so wrap its renderer
-// with an author/homepage/license footer on the root usage screen.
+// citty's help renders name/description/version verbatim from meta, so wrap
+// its renderer: (1) hide alias entries from the root command table (aliases
+// stay fully functional, listed once in a note instead of duplicated rows),
+// (2) append an author/homepage/license footer on the root screen.
 const ROOT_HELP_FOOTER = [
   "Author:   yungkei (https://github.com/yungkei)",
   "Homepage: https://github.com/yungkei/geoplana",
@@ -522,13 +524,43 @@ const ROOT_HELP_FOOTER = [
   "Copyright 2026 yungkei",
 ].join("\n")
 
+/** Split subCommands into primary entries and alias -> primary-name pairs. */
+function primaryCommands<T extends ArgsDef>(
+  cmd: CommandDef<T>,
+): {
+  command: CommandDef<T>
+  aliases: string[]
+} {
+  const entries = Object.entries((cmd.subCommands ?? {}) as Record<string, unknown>)
+  const primaryOf = new Map<unknown, string>()
+  const filtered: Record<string, unknown> = {}
+  const aliases: string[] = []
+  for (const [name, sub] of entries) {
+    const primary = primaryOf.get(sub)
+    if (primary !== undefined) {
+      aliases.push(`${name}=${primary}`)
+    } else {
+      primaryOf.set(sub, name)
+      filtered[name] = sub
+    }
+  }
+  return { command: { ...cmd, subCommands: filtered } as CommandDef<T>, aliases }
+}
+
 async function showHelp<T extends ArgsDef>(
   cmd: CommandDef<T>,
   parent?: CommandDef<T>,
 ): Promise<void> {
   try {
-    const text = await renderUsage(cmd, parent)
-    console.log(text + "\n")
+    let target = cmd
+    let aliasNote = ""
+    if (!parent && cmd.subCommands) {
+      const { command, aliases } = primaryCommands(cmd)
+      target = command
+      if (aliases.length > 0) aliasNote = `Aliases: ${aliases.join(", ")}\n`
+    }
+    const text = await renderUsage(target, parent)
+    console.log(text + (aliasNote ? `\n${aliasNote}\n` : "\n"))
     if (!parent) console.log(ROOT_HELP_FOOTER)
   } catch (error) {
     console.error(error)

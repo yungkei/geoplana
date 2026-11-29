@@ -53,7 +53,10 @@ await check("--version", ["--version"], (out) =>
 await check("--help", ["--help"], (out) =>
   (out.includes("save") && out.includes("search") &&
     out.includes("Apache-2.0") && out.includes("yungkei") &&
-    out.includes("https://github.com/yungkei/geoplana")) ||
+    out.includes("https://github.com/yungkei/geoplana") &&
+    out.includes("Aliases: view=get, rm=delete, ls=list") &&
+    !out.includes("`install`") && !out.includes("`view`") &&
+    !out.includes("`rm`") && !out.includes("`ls`")) ||
   `help missing content: ${JSON.stringify(out.slice(0, 200))}`)
 await check("subcommand help", ["save", "--help"], (out) =>
   out.includes("--namespace") || "subcommand help broken")
@@ -151,8 +154,15 @@ await check("setup claude-code --dry-run", ["setup", "claude-code", "--dry-run"]
   jsonOut(out).written === false || "dry-run wrote")
 await check("setup opencode --dry-run", ["setup", "opencode", "--dry-run"], (out) =>
   jsonOut(out).written === false || "dry-run wrote")
-await check("install alias", ["install", "claude-code", "--dry-run"], (out) =>
-  jsonOut(out).agent === "claude-code" || "alias broken")
+const installCmd = await run(["install", "claude-code", "--dry-run"])
+if (installCmd.code !== 0 && /Unknown command/.test(installCmd.err)) {
+  passed++
+  console.log("  OK  install rejected (project convention: setup)")
+} else {
+  failed++
+  failures.push("install rejected")
+  console.log("FAIL  install rejected: convention violated")
+}
 
 // --- error paths ----------------------------------------------------------------
 const unknown = await run(["nosuchcmd"])
