@@ -49,8 +49,11 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
         })
       }
       if (userText.trim().length < 8) {
-        p.storage.recordMetric("hook:recall:hits", 0)
-        return { json: { hits: 0 } }
+        // too short to search: this is a skip, not a failed recall. Counting
+        // it as a zero-hit sample would bias the production zero-hit rate,
+        // which is the metric used to judge search investments.
+        p.storage.recordMetric("hook:recall:skipped", 1)
+        return { json: { hits: 0, skipped: true } }
       }
       // intent recognition: classify the prompt, soft-boost matching types
       const profile = classifyIntent(userText)

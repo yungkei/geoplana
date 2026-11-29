@@ -64,9 +64,14 @@ describe("instrumentation", () => {
     expect(events).toContain("capture")
   })
 
-  it("recall records outcome hits (including zero-hit outcomes)", () => {
+  it("recall records outcome hits, and skips too-short prompts", () => {
     const p = makeGeoplana()
+    // too short to search: recorded as a skip, never as a zero-hit recall
     handleEvent(p, "recall", { sessionId: "s1", userText: "short" })
+    const skipped = p.storage.metricsSince(0, "hook:recall:skipped")
+    expect(skipped).toHaveLength(1)
+    expect(p.storage.metricsSince(0, "hook:recall:hits")).toHaveLength(0)
+
     p.memories.save({
       namespace: "global",
       type: "fact",
@@ -77,10 +82,15 @@ describe("instrumentation", () => {
       sessionId: "s1",
       userText: "rolling releases in the release pipeline",
     })
+    // a genuine zero-hit recall (searched, found nothing) still counts
+    handleEvent(p, "recall", {
+      sessionId: "s1",
+      userText: "unrelated topic that matches nothing in the store",
+    })
     const outcomes = p.storage.metricsSince(0, "hook:recall:hits")
     expect(outcomes).toHaveLength(2)
     const values = outcomes.map((r) => r.durationMs).sort()
-    expect(values[0]).toBe(0) // short text: zero-hit outcome
+    expect(values[0]).toBe(0) // searched, nothing relevant found
     expect(values[1]).toBeGreaterThan(0) // matching memory found
   })
 })
