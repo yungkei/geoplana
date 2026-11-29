@@ -12,6 +12,26 @@ const DECISION_PATTERN =
 
 const ERROR_PATTERN = /(?<err>(?:error|failed|exception|错误|失败|报错)[^\n]{0,200})/gi
 
+/**
+ * Normalize a shell command for dedupe: volatile tokens (paths, long ids,
+ * bare numbers) collapse to `#`, so repeated runs of the same logical
+ * command merge into one memory instead of flooding the store. The raw
+ * command stays losslessly in the episode archive.
+ */
+export function normalizeCommand(command: string): string {
+  return command
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((token) => {
+      if (/[/\\]/.test(token)) return "#" // path-like
+      if (/^[0-9a-f]{8,}$/i.test(token)) return "#" // hash/id-like
+      if (/^\d+(\.\d+)*$/.test(token)) return "#" // bare number / version
+      return token
+    })
+    .join(" ")
+}
+
 /** tool_event: files touched / commands run / failures, from metadata. */
 export const toolEventExtractor: Extractor = (episode) => {
   if (episode.kind !== "tool_event") return []
@@ -44,6 +64,11 @@ export const toolEventExtractor: Extractor = (episode) => {
       content: `Command executed: ${meta.command}`,
       tags: ["auto:command"],
       importance: 0.3,
+      metadata: {
+        ...base.metadata,
+        // volatile args collapse so reruns merge instead of duplicating
+        dedupeKey: normalizeCommand(meta.command),
+      },
     })
   }
   if (meta.error) {

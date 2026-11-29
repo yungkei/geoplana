@@ -31,7 +31,10 @@ export class MemoryService {
     conflicts: ConflictCandidate[]
   } {
     const parsed = SaveMemoryInputSchema.parse(input)
-    const hash = contentHash(parsed.content)
+    // extractors may provide a normalized dedupe key (e.g. volatile command
+    // args collapsed) so logically-identical items merge, not just exact text
+    const dedupeKey = parsed.metadata.dedupeKey
+    const hash = contentHash(typeof dedupeKey === "string" ? dedupeKey : parsed.content)
 
     const dup = this.storage.findMemoryByHash(parsed.namespace, hash)
     if (dup && !dup.supersededBy) {

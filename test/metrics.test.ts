@@ -16,7 +16,7 @@ beforeAll(() => {
   process.env.GEOPLANA_HOME = home
 })
 
-function makePlanaria(): Geoplana {
+function makeGeoplana(): Geoplana {
   return new Geoplana(new SqliteStorage(openMemoryDatabase()))
 }
 
@@ -44,7 +44,7 @@ describe("metrics storage", () => {
 
 describe("instrumentation", () => {
   it("search records a latency sample", () => {
-    const p = makePlanaria()
+    const p = makeGeoplana()
     p.search.search({ query: "anything", limit: 3 })
     const rows = p.storage.metricsSince(0, "search")
     expect(rows).toHaveLength(1)
@@ -52,7 +52,7 @@ describe("instrumentation", () => {
   })
 
   it("hook events record latency samples per event name", () => {
-    const p = makePlanaria()
+    const p = makeGeoplana()
     handleEvent(p, "turn-end", {
       sessionId: "s1",
       messages: [{ role: "user", text: "hello world" }],
@@ -65,7 +65,7 @@ describe("instrumentation", () => {
   })
 
   it("recall records outcome hits (including zero-hit outcomes)", () => {
-    const p = makePlanaria()
+    const p = makeGeoplana()
     handleEvent(p, "recall", { sessionId: "s1", userText: "short" })
     p.memories.save({
       namespace: "global",

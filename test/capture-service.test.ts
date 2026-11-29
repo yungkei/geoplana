@@ -93,4 +93,31 @@ describe("CaptureService", () => {
     expect(result.episode.content).not.toContain("秘密")
     expect(result.episode.content).toContain("公开内容")
   })
+
+  it("merges repeated runs of the same logical command (volatile args collapse)", () => {
+    const p = makeGeoplana()
+    const run = (command: string) =>
+      p.capture.capture({
+        namespace: "session:s1",
+        kind: "tool_event",
+        content: `tool:bash {"command":"${command}"}`,
+        sessionId: "s1",
+        metadata: { tool: "bash", command },
+      })!
+    run('node "/sandbox/run-9f3a2c1b.mjs"')
+    run('node "/sandbox/run-7d4e8f2a.mjs"')
+    run("npm run build")
+    const commands = p.memories
+      .list({ namespaces: ["session:s1"] })
+      .filter((m) => m.tags.includes("auto:command"))
+    // two distinct logical commands, not three raw variants
+    expect(commands).toHaveLength(2)
+    const nodeRuns = commands.find((m) => m.content.includes("run-9f3a2c1b"))
+    expect(nodeRuns).toBeDefined()
+    // merged rerun bumps importance above the base 0.3
+    expect(nodeRuns!.importance).toBeGreaterThan(0.3)
+    // raw variants stay losslessly in the episode archive
+    const episodes = p.storage.listEpisodes({ sessionId: "s1" })
+    expect(episodes.some((e) => e.content.includes("run-7d4e8f2a"))).toBe(true)
+  })
 })
