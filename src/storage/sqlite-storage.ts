@@ -109,6 +109,17 @@ function likeClauses(column: string, terms: string[]): { sql: string; params: st
   return { sql, params: terms.map((t) => `%${t}%`) }
 }
 
+/**
+ * Supplementary branch: any short term matching is enough evidence. Used
+ * next to the FTS branch, where short terms must not veto a real match
+ * (AND here would over-constrain as soon as expansion adds several terms).
+ */
+function likeAnyClauses(column: string, terms: string[]): { sql: string; params: string[] } {
+  if (terms.length === 0) return { sql: "", params: [] }
+  const sql = `(${terms.map(() => `${column} LIKE ?`).join(" OR ")})`
+  return { sql, params: terms.map((t) => `%${t}%`) }
+}
+
 // ---------------------------------------------------------------------------
 // Filters shared by list/search
 // ---------------------------------------------------------------------------
@@ -307,7 +318,7 @@ export class SqliteStorage implements Storage {
         // "citty" because it lacked the unrelated short term). FTS matches
         // keep their bm25 rank; LIKE-only rows join at rank 0.0 (sorted
         // last) and MIN(rank) dedupes by id keeping the better score.
-        const like = likeClauses("m.content", shortTerms)
+        const like = likeAnyClauses("m.content", shortTerms)
         return this.db
           .prepare(
             `SELECT id, MIN(rank) AS rank FROM (
@@ -426,7 +437,7 @@ export class SqliteStorage implements Storage {
     if (fts.length > 0) {
       if (shortTerms.length > 0) {
         // same supplementary short-term branch as searchMemories
-        const like = likeClauses("e.content", shortTerms)
+        const like = likeAnyClauses("e.content", shortTerms)
         return this.db
           .prepare(
             `SELECT id, MIN(rank) AS rank FROM (

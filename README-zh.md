@@ -43,6 +43,7 @@
 ## 功能
 
 - **双层存储**：提炼记忆（memories）+ 无损原始归档（episodes），SQLite + FTS5 多语言全文检索（中/日/韩/泰/俄/阿拉伯等），本地零依赖
+- **本地查询扩展**：改写、跨语言、形态变体的查询同样能命中——内置中英概念表 + 意图相关词在匹配前扩展查询（不依赖模型、不联网）；字面命中始终排在仅扩展命中之上
 - **自动捕获**：决策、文件改动、命令、错误自动结构化提取；`<private>` 内容永不落盘
 - **压缩抢救**：agent 上下文压缩前，完整对话快照自动归档
 - **生命周期管理**：热/温/冷三层留存（gzip 压缩 + 归档导出），存储配额，遗忘曲线淘汰
@@ -129,7 +130,7 @@ geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
   "dbPath": "~/.geoplana/geoplana.db",
   "embedding": { "provider": "none" },
   "capture": { "maxExtractChars": 20000 },
-  "recall": { "intent": true, "limit": 3 },
+  "recall": { "intent": true, "expansion": true, "limit": 3 },
   "retention": {
     "hotDays": 30,
     "snapshotHotDays": 90,
@@ -145,6 +146,7 @@ geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
 | 配置项            | 说明                                                                                  |
 | ----------------- | ------------------------------------------------------------------------------------- |
 | `recall.intent`   | 对召回提示做意图识别（关键词启发式，无 LLM），并对匹配的记忆类型做加权；`false` 关闭加权 |
+| `recall.expansion` | 用概念同义词与意图相关词扩展检索查询（本地，无模型）；`false` 关闭扩展                |
 | `recall.limit`    | 每次召回注入返回的记忆条数                                                            |
 | `hotDays`        | episodes 原文可检索的热窗口天数                       |
 | `coldDays`       | 压缩层保留天数，`-1` = 永久留存，`0` = 压缩后立即导出 |

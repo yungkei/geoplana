@@ -21,7 +21,7 @@ const SPACELESS_SCRIPT_PATTERN = /[㐀-䶿一-鿿豈-﫿぀-ゟ゠-ヿ가-힯ᄀ
  * stops short articles ("an") from becoming mandatory LIKE filters.
  * CJK terms are unaffected (they are n-gram expanded, never in this list).
  */
-const FTS_STOPWORDS = new Set([
+export const FTS_STOPWORDS = new Set([
   "a",
   "an",
   "am",
@@ -114,7 +114,7 @@ const FTS_STOPWORDS = new Set([
   "got",
 ])
 
-function splitTerms(query: string): string[] {
+export function splitQueryTerms(query: string): string[] {
   return query
     .split(/[\s,，。、；;：:！!？?()（）[\]{}"']+/)
     .map((t) => t.trim())
@@ -137,7 +137,7 @@ export function tokenizeQuery(query: string): QueryTokens {
   const shortTokens: string[] = []
   const rawFtsTokens: string[] = []
   const rawShortTokens: string[] = []
-  for (const term of splitTerms(query)) {
+  for (const term of splitQueryTerms(query)) {
     const chars = [...term]
     if (chars.length < MIN_FTS_TERM_CHARS) {
       rawShortTokens.push(term)

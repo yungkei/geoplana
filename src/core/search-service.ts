@@ -1,15 +1,23 @@
-import { tokenizeQuery } from "../storage/query-terms.js"
+import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
+import { expandQuery } from "./expansion.js"
 import { detectCooccurringConflicts } from "./similarity.js"
-import { splitQueryTerms } from "./snippet.js"
+
+export interface SearchOptions {
+  /** widen the FTS query with concept synonyms and intent-scoped terms */
+  expansion?: boolean
+}
 
 /**
  * Phase 1 retrieval: FTS5 (BM25) over both layers.
  * Phase 2 adds vector search + RRF fusion behind this same interface.
  */
 export class SearchService {
-  constructor(private readonly storage: Storage) {}
+  constructor(
+    private readonly storage: Storage,
+    private readonly options: SearchOptions = {},
+  ) {}
 
   search(input: SearchInput): SearchHit[] {
     const start = Date.now()
@@ -24,11 +32,18 @@ export class SearchService {
     const parsed = SearchInputSchema.parse(input)
     const hits: SearchHit[] = []
     // same tokenization the storage side used, for match-coverage scoring
-    const { ftsTokens } = tokenizeQuery(parsed.query)
+    const { ftsTokens, shortTokens } = tokenizeQuery(parsed.query)
+    // candidate generation: widen the FTS query with concept synonyms and
+    // intent-scoped terms, so paraphrased / cross-language queries reach the
+    // pool at all. Coverage scoring below still uses the ORIGINAL tokens.
+    const expanded =
+      this.options.expansion === false
+        ? { text: parsed.query, added: [] as string[] }
+        : expandQuery(parsed.query)
     // tag filtering is post-hoc; over-fetch so it cannot under-fill
     const fetchLimit = parsed.tags ? parsed.limit * 4 : parsed.limit * 2
 
-    const memRows = this.storage.searchMemories(parsed.query, {
+    const memRows = this.storage.searchMemories(expanded.text, {
       namespaces: parsed.namespaces,
       types: parsed.types,
       includeSuperseded: parsed.includeSuperseded,
@@ -42,11 +57,18 @@ export class SearchService {
       const base = 1 / (60 + index + 1)
       // soft intent boost: matching types win ties and close gaps, nothing is filtered out
       const boosted = parsed.boostTypes?.includes(memory.type) ?? false
+      const coverage = matchCoverage(memory.content, ftsTokens)
+      // documents that only match expanded terms rank below literal matches
+      const expansionOnly =
+        expanded.added.length > 0 &&
+        coverage.matched === 0 &&
+        !matchesAny(memory.content, shortTokens)
       const score =
         base *
         (0.5 + memory.importance) *
         recencyFactor(memory.updatedAt) *
-        coverageFactor(memory.content, ftsTokens) *
+        coverage.factor *
+        (expansionOnly ? 0.5 : 1) *
         (boosted ? 1.5 : 1)
       hits.push({
         layer: "memory",
@@ -58,7 +80,7 @@ export class SearchService {
     })
 
     if (parsed.includeEpisodes) {
-      const epRows = this.storage.searchEpisodes(parsed.query, {
+      const epRows = this.storage.searchEpisodes(expanded.text, {
         namespaces: parsed.namespaces,
         limit: parsed.limit,
       })
@@ -67,11 +89,16 @@ export class SearchService {
         if (!episode) return
         // episodes rank below memories at equal relevance (raw layer)
         const base = 1 / (120 + index + 1)
+        const coverage = matchCoverage(episode.content, ftsTokens)
+        const expansionOnly =
+          expanded.added.length > 0 &&
+          coverage.matched === 0 &&
+          !matchesAny(episode.content, shortTokens)
         hits.push({
           layer: "episode",
           id: episode.id,
           score:
-            base * recencyFactor(episode.createdAt) * coverageFactor(episode.content, ftsTokens),
+            base * recencyFactor(episode.createdAt) * coverage.factor * (expansionOnly ? 0.5 : 1),
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
         })
@@ -118,11 +145,24 @@ function recencyFactor(timestamp: number): number {
  * a document covering most of the query; the 0.25 floor keeps every
  * FTS-matched candidate in the race.
  */
-function coverageFactor(content: string, ftsTokens: string[]): number {
-  if (ftsTokens.length === 0) return 1
+function matchCoverage(
+  content: string,
+  ftsTokens: string[],
+): {
+  factor: number
+  matched: number
+} {
+  if (ftsTokens.length === 0) return { factor: 1, matched: 0 }
   const lower = content.toLowerCase()
   const matched = ftsTokens.filter((t) => lower.includes(t.toLowerCase())).length
-  return 0.25 + 0.75 * (matched / ftsTokens.length)
+  return { factor: 0.25 + 0.75 * (matched / ftsTokens.length), matched }
+}
+
+/** does the content contain any of the short (LIKE-matched) query terms? */
+function matchesAny(content: string, shortTokens: string[]): boolean {
+  if (shortTokens.length === 0) return false
+  const lower = content.toLowerCase()
+  return shortTokens.some((t) => lower.includes(t.toLowerCase()))
 }
 
 function makeSnippet(content: string, query: string, radius = 80): string {

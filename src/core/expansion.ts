@@ -1,0 +1,209 @@
+// ---------------------------------------------------------------------------
+// Query expansion
+//
+// Why this exists: the intent classifier used to stop at a soft type boost,
+// which only re-ranks candidates that were already retrieved. The measured
+// failure mode was different - paraphrased, cross-language and morphological
+// queries never entered the candidate pool at all (lexical miss), so no
+// re-ranker could recover them. Expansion widens the FTS query with related
+// surface forms BEFORE matching, which is the only layer that can fix that
+// class of miss.
+//
+// Design constraints:
+// - local and deterministic: a curated concept table plus intent-scoped
+//   terms, no model, no network, no per-install tuning
+// - the concept table is matching DATA (like the multilingual FTS
+//   dictionary), English first, Chinese second, so both languages work
+// - coverage scoring keeps using the ORIGINAL query tokens, so a document
+//   that only matches expanded terms stays ranked below real matches
+// ---------------------------------------------------------------------------
+
+import { FTS_STOPWORDS, splitQueryTerms } from "../storage/query-terms.js"
+import { classifyIntent, type RecallIntent } from "./intent.js"
+
+export interface ExpandedQuery {
+  /** query text handed to the storage layer (original + added terms) */
+  text: string
+  /** terms added by expansion */
+  added: string[]
+}
+
+/**
+ * Surface forms of one idea. A query term that matches any form pulls in
+ * the other forms of that group (English variants, Chinese translations).
+ */
+const CONCEPT_GROUPS: string[][] = [
+  [
+    "compile",
+    "compiler",
+    "compilation",
+    "build",
+    "bundler",
+    "bundle",
+    "编译",
+    "编译器",
+    "编译步骤",
+    "构建",
+    "打包",
+    "打包器",
+    "构建工具",
+  ],
+  ["broken", "broke", "break", "failure", "failed", "fail", "错误", "失败", "故障", "崩溃"],
+  ["upgrade", "upgraded", "upgrading", "update", "升级", "更新"],
+  ["database", "db", "datastore", "数据库", "数据存储"],
+  ["connection pool", "pool", "连接池", "连接池上限"],
+  ["limit", "maximum", "max", "上限", "最大", "限制"],
+  ["prepare", "setup", "set up", "install", "搭建", "准备", "安装", "配置"],
+  ["local", "localhost", "本地"],
+  ["machine", "environment", "host", "机器", "环境", "主机"],
+  ["pull request", "pr", "merge request", "代码评审", "评审", "合并请求", "拉取请求"],
+  ["review", "code review", "评审", "审查", "检查"],
+  ["error handling", "错误处理", "异常处理"],
+  ["cache", "caching", "缓存"],
+  ["deploy", "deployment", "release", "部署", "发布", "上线"],
+  ["timeout", "timed out", "timing out", "超时"],
+  ["sync", "synchronize", "synchronization", "同步"],
+  ["warehouse", "仓库", "数据仓库", "数仓"],
+  ["pipeline", "流水线"],
+  ["test", "testing", "tests", "测试"],
+  ["config", "configuration", "settings", "配置", "设置"],
+  [
+    "prefer",
+    "preference",
+    "always",
+    "never",
+    "convention",
+    "guideline",
+    "style",
+    "indent",
+    "indentation",
+    "偏好",
+    "规范",
+    "约定",
+    "风格",
+    "总是",
+    "从不",
+    "缩进",
+  ],
+  ["switch", "migrate", "migrated", "migrating", "切换", "迁移"],
+  ["chose", "choose", "chosen", "decision", "decided", "选择", "决定"],
+  ["artifact", "产物", "制品"],
+  ["commit", "提交"],
+  ["docker", "docker compose", "compose", "容器"],
+  ["staging", "staging environment", "预发", "预发布"],
+  ["region", "区域"],
+  ["quota", "配额"],
+  ["queue", "队列"],
+  ["retry", "重试"],
+  ["dashboard", "仪表盘", "看板"],
+  ["billing", "计费", "账单"],
+  ["event-driven", "事件驱动"],
+  ["license", "许可证", "授权"],
+  ["typecheck", "type check", "类型检查", "类型校验"],
+  ["lint", "linter", "静态检查", "代码检查"],
+  ["schema", "模式", "表结构"],
+  ["chunk", "chunk splitting", "分包", "分块"],
+  ["rate limit", "rate limiting", "限流", "速率限制"],
+  ["analytics", "分析", "埋点"],
+  ["reporting", "report", "报表", "报告"],
+  ["read replica", "replica", "只读副本"],
+  ["unpublish", "deprecate", "下架", "下掉", "撤包"],
+  ["workflow", "流程", "工作流"],
+  ["repository", "repo", "仓库", "代码库"],
+]
+
+/**
+ * Intent-scoped additions: when the query clearly asks about failures,
+ * setup, choices or conventions, pull in the category vocabulary too.
+ * These are deliberately broad - they widen the pool, and the expansion-only
+ * penalty keeps them below documents that match the literal query.
+ */
+const INTENT_TERMS: Record<RecallIntent, string[]> = {
+  lookup: [],
+  error: ["failure", "failed", "crash", "exception", "报错", "失败", "异常", "故障"],
+  status: ["current", "progress", "ongoing", "latest", "目前", "进度", "状态", "下一步"],
+  decision: ["chose", "chosen", "switched", "migrated", "decided", "选择", "决定", "切换"],
+  preference: ["always", "never", "convention", "偏好", "规范", "约定", "总是", "从不"],
+  procedure: ["setup", "configure", "install", "步骤", "配置", "安装", "搭建"],
+}
+
+const CJK_PATTERN = /[\u3400-\u9fff\uf900-\ufaff]/
+
+function isCjk(text: string): boolean {
+  return CJK_PATTERN.test(text)
+}
+
+/**
+ * Light suffix normalization so regular morphology matches
+ * (migrate/migrated/migrating -> migrat). Irregular forms stay in the
+ * concept table explicitly (broke/broken).
+ */
+function stem(word: string): string {
+  let w = word.toLowerCase()
+  if (w.length > 5 && w.endsWith("ing")) w = w.slice(0, -3)
+  else if (w.length > 4 && w.endsWith("ed")) w = w.slice(0, -2)
+  else if (w.length > 3 && w.endsWith("es")) w = w.slice(0, -2)
+  else if (w.length > 3 && w.endsWith("s")) w = w.slice(0, -1)
+  return w
+}
+
+function asciiMatches(term: string, form: string): boolean {
+  if (form.includes(" ")) return false // multi-word forms match on the full query text
+  if (stem(term) === stem(form)) return true
+  // allow the query term to be a suffix/prefix variant of the form
+  // (e.g. "compiler" vs "compile") but only on a word boundary
+  return term.length >= 4 && form.length >= 4 && (form.startsWith(term) || term.startsWith(form))
+}
+
+function cjkMatches(term: string, form: string): boolean {
+  if (form.length < 2) return false
+  return term.includes(form) || (term.length >= 2 && form.includes(term))
+}
+
+/**
+ * Expand a free-text query with concept synonyms and intent-scoped terms.
+ * Deterministic and side-effect free: same query, same result.
+ */
+export function expandQuery(query: string, intent?: RecallIntent): ExpandedQuery {
+  const trimmed = query.trim()
+  if (!trimmed) return { text: query, added: [] }
+  const profile = intent ?? classifyIntent(trimmed).intent
+  const lowerQuery = trimmed.toLowerCase()
+  const terms = splitQueryTerms(trimmed)
+  const added = new Set<string>()
+
+  const alreadyPresent = (form: string): boolean => {
+    const f = form.toLowerCase()
+    if (f.includes(" ")) return lowerQuery.includes(f)
+    return terms.some((t) => t.toLowerCase() === f || stem(t) === stem(f))
+  }
+
+  for (const term of terms) {
+    const lower = term.toLowerCase()
+    for (const group of CONCEPT_GROUPS) {
+      const matched = group.some((form) => {
+        if (isCjk(form)) return cjkMatches(lower, form)
+        // multi-word forms ("pull request") match against the query text -
+        // term splitting never yields them as a single term
+        if (form.includes(" ")) return lowerQuery.includes(form)
+        return asciiMatches(lower, form)
+      })
+      if (!matched) continue
+      for (const form of group) {
+        if (form === term.toLowerCase()) continue
+        if (alreadyPresent(form)) continue
+        if (FTS_STOPWORDS.has(form)) continue
+        added.add(form)
+      }
+    }
+  }
+
+  for (const term of INTENT_TERMS[profile]) {
+    if (alreadyPresent(term)) continue
+    if (FTS_STOPWORDS.has(term)) continue
+    added.add(term)
+  }
+
+  if (added.size === 0) return { text: query, added: [] }
+  return { text: `${trimmed} ${[...added].join(" ")}`, added: [...added] }
+}

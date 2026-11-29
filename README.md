@@ -43,6 +43,7 @@ When a long coding session hits the context limit, agents compact history into a
 ## Features
 
 - **Two-layer storage**: curated memories + lossless episode archive. SQLite + FTS5 with multilingual full-text search (CJK/Korean/Thai/Russian/Arabic/...), fully local, zero external dependencies
+- **Local query expansion**: paraphrased, cross-language and morphological queries still hit — a curated English/Chinese concept table plus intent-scoped terms widen the query before matching (no model, no network). Literal matches always rank above expansion-only ones
 - **Automatic capture**: decisions, file changes, commands and errors extracted with deterministic rules; `<private>` content never touches disk
 - **Compaction rescue**: full conversation snapshot archived before the agent compacts its context
 - **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction
@@ -129,7 +130,7 @@ geoplana hook <event>     # universal hook handler (called by agent hooks)
   "dbPath": "~/.geoplana/geoplana.db",
   "embedding": { "provider": "none" },
   "capture": { "maxExtractChars": 20000 },
-  "recall": { "intent": true, "limit": 3 },
+  "recall": { "intent": true, "expansion": true, "limit": 3 },
   "retention": {
     "hotDays": 30,
     "snapshotHotDays": 90,
@@ -145,6 +146,7 @@ geoplana hook <event>     # universal hook handler (called by agent hooks)
 | Option           | Description                                                                      |
 | ---------------- | -------------------------------------------------------------------------------- |
 | `recall.intent`   | Classify each recall prompt's intent (keyword heuristics, no LLM) and soft-boost matching memory types; `false` disables the boost |
+| `recall.expansion` | Widen search queries with concept synonyms and intent-scoped terms (local, no model); `false` disables it |
 | `recall.limit`    | Memories returned per recall injection                                                 |
 | `hotDays`        | Days episodes stay fully searchable (hot tier)                                   |
 | `coldDays`       | Days compressed episodes are kept; `-1` = keep forever, `0` = export immediately |

@@ -25,10 +25,12 @@ export const ConfigSchema = z.object({
     .object({
       /** classify the prompt's intent and soft-boost matching memory types */
       intent: z.boolean().default(true),
+      /** widen search queries with concept synonyms and intent-scoped terms */
+      expansion: z.boolean().default(true),
       /** memories returned per recall injection */
       limit: z.number().int().min(1).max(20).default(3),
     })
-    .default({ intent: true, limit: 3 }),
+    .default({ intent: true, expansion: true, limit: 3 }),
   retention: z
     .object({
       /** days an episode stays fully searchable (hot) before compression */

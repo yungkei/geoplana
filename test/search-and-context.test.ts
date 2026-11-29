@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Geoplana } from "../src/core/geoplana.js"
+import { SearchService } from "../src/core/search-service.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
 
@@ -261,8 +262,8 @@ describe("ContextService", () => {
       namespaces: ["global"],
       includeEpisodes: false,
     })
-    expect(shortOnly).toHaveLength(1)
-    expect(shortOnly[0]!.memory!.content).toContain("配置错误")
+    expect(shortOnly.length).toBeGreaterThanOrEqual(1)
+    expect(shortOnly.some((h) => h.memory!.content.includes("配置错误"))).toBe(true)
   })
 
   it("episode layer: short terms supplement FTS matches too", () => {
@@ -278,5 +279,77 @@ describe("ContextService", () => {
     expect(hits.some((h) => h.layer === "episode" && h.episode!.content.includes("citty"))).toBe(
       true,
     )
+  })
+
+  it("recalls cross-language content through concept expansion", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "数据库连接池上限固定为 20，超过后请求排队等待",
+    })
+    const hits = p.search.search({
+      query: "database connection pool limit",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits[0]!.memory!.content).toContain("连接池")
+  })
+
+  it("ranks literal matches above expansion-only matches", () => {
+    const p = makeGeoplana()
+    // matches the query term literally
+    const literal = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "cache warming runs before the deploy starts",
+    })
+    // only reachable through the expansion of "cache" -> 缓存
+    const expanded = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "缓存预热在发布前执行",
+    })
+    const hits = p.search.search({
+      query: "cache warming",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(hits.length).toBeGreaterThanOrEqual(2)
+    expect(hits[0]!.id).toBe(literal.memory.id)
+    expect(hits.some((h) => h.id === expanded.memory.id)).toBe(true)
+  })
+
+  it("can disable expansion explicitly", () => {
+    const storage = new SqliteStorage(openMemoryDatabase())
+    const p = new Geoplana(storage)
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "数据库连接池上限固定为 20",
+    })
+    const plain = new SearchService(storage, { expansion: false })
+    const hits = plain.search({
+      query: "database connection pool limit",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(0)
+  })
+
+  it("does not expand unrelated queries into noise", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "cache warming runs before the deploy starts",
+    })
+    const hits = p.search.search({
+      query: "quantum zebra blockchain",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(0)
   })
 })
