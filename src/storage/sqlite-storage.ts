@@ -299,20 +299,42 @@ export class SqliteStorage implements Storage {
     const limit = filter.limit ?? 50
 
     if (fts.length > 0) {
-      const like = likeClauses("m.content", shortTerms)
-      const rows = this.db
+      if (shortTerms.length > 0) {
+        // Short terms (e.g. 2-char CJK) cannot form trigram tokens. As a
+        // supplementary OR branch they still count as evidence; as a
+        // mandatory AND filter they vetoed FTS matches covering the real
+        // query tokens (query "citty ... 错误" lost the memory containing
+        // "citty" because it lacked the unrelated short term). FTS matches
+        // keep their bm25 rank; LIKE-only rows join at rank 0.0 (sorted
+        // last) and MIN(rank) dedupes by id keeping the better score.
+        const like = likeClauses("m.content", shortTerms)
+        return this.db
+          .prepare(
+            `SELECT id, MIN(rank) AS rank FROM (
+               SELECT m.id AS id, bm25(memories_fts) AS rank
+               FROM memories_fts f JOIN memories m ON m.id = f.id
+               WHERE memories_fts MATCH ?${fsql}
+               UNION ALL
+               SELECT m.id AS id, 0.0 AS rank FROM memories m
+               WHERE 1=1${fsql} AND ${like.sql}
+             ) GROUP BY id ORDER BY rank LIMIT ?`,
+          )
+          .all(fts, ...fparams, ...fparams, ...like.params, limit) as Array<{
+          id: string
+          rank: number
+        }>
+      }
+      return this.db
         .prepare(
           `SELECT m.id AS id, bm25(memories_fts) AS rank
            FROM memories_fts f JOIN memories m ON m.id = f.id
            WHERE memories_fts MATCH ?${fsql}
-           ${like.sql ? ` AND ${like.sql}` : ""}
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, ...fparams, ...like.params, limit) as Array<{
+        .all(fts, ...fparams, limit) as Array<{
         id: string
         rank: number
       }>
-      return rows
     }
 
     if (shortTerms.length > 0) {
@@ -402,16 +424,33 @@ export class SqliteStorage implements Storage {
     const nsParams = filter.namespaces ?? []
 
     if (fts.length > 0) {
-      const like = likeClauses("e.content", shortTerms)
+      if (shortTerms.length > 0) {
+        // same supplementary short-term branch as searchMemories
+        const like = likeClauses("e.content", shortTerms)
+        return this.db
+          .prepare(
+            `SELECT id, MIN(rank) AS rank FROM (
+               SELECT e.id AS id, bm25(episodes_fts) AS rank
+               FROM episodes_fts f JOIN episodes e ON e.id = f.id
+               WHERE episodes_fts MATCH ?${ns}
+               UNION ALL
+               SELECT e.id AS id, 0.0 AS rank FROM episodes e
+               WHERE 1=1${ns} AND ${like.sql}
+             ) GROUP BY id ORDER BY rank LIMIT ?`,
+          )
+          .all(fts, ...nsParams, ...nsParams, ...like.params, limit) as Array<{
+          id: string
+          rank: number
+        }>
+      }
       return this.db
         .prepare(
           `SELECT e.id AS id, bm25(episodes_fts) AS rank
            FROM episodes_fts f JOIN episodes e ON e.id = f.id
            WHERE episodes_fts MATCH ?${ns}
-           ${like.sql ? ` AND ${like.sql}` : ""}
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, ...nsParams, ...like.params, limit) as Array<{
+        .all(fts, ...nsParams, limit) as Array<{
         id: string
         rank: number
       }>

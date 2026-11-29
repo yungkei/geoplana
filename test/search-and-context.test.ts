@@ -231,4 +231,52 @@ describe("ContextService", () => {
     expect(hits).toHaveLength(2)
     expect(hits.every((h) => h.memory!.tags.includes("keep"))).toBe(true)
   })
+
+  it("short CJK terms supplement FTS matches instead of vetoing them", () => {
+    const p = makeGeoplana()
+    // has the long query tokens but deliberately NOT the 2-char term 错误
+    const target = p.memories.save({
+      namespace: "global",
+      type: "error",
+      content: "citty rejected --version because the root meta missed the version field",
+    })
+    // has only the short term
+    p.memories.save({
+      namespace: "global",
+      type: "error",
+      content: "解析阶段抛出的配置错误记录",
+    })
+    const hits = p.search.search({
+      query: "citty version 错误",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    // before the fix the mandatory LIKE %错误% vetoed the citty match
+    expect(hits.length).toBeGreaterThanOrEqual(1)
+    // bm25-ranked FTS match outranks the LIKE-only supplement
+    expect(hits[0]!.id).toBe(target.memory.id)
+    // all-short query still resolves through the LIKE fallback
+    const shortOnly = p.search.search({
+      query: "错误",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(shortOnly).toHaveLength(1)
+    expect(shortOnly[0]!.memory!.content).toContain("配置错误")
+  })
+
+  it("episode layer: short terms supplement FTS matches too", () => {
+    const p = makeGeoplana()
+    p.capture.capture({
+      namespace: "session:s1",
+      kind: "message",
+      content: "user: citty --version 问题排查讨论",
+      metadata: {},
+      extract: false,
+    })
+    const hits = p.search.search({ query: "citty 错误" })
+    expect(hits.some((h) => h.layer === "episode" && h.episode!.content.includes("citty"))).toBe(
+      true,
+    )
+  })
 })
