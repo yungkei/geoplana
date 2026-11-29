@@ -105,7 +105,7 @@ The shim is dual-generation — one file adapts at load time to both the opencod
 geoplana save --namespace global --type decision --content "use Valkey for caching" --importance 0.9
 geoplana search "caching decision" [--namespace a,b] [--limit 20]
 geoplana list [--namespace a,b] [--type decision]      # alias: ls
-geoplana get <id> / update <id> / delete <id>          # aliases: view / rm
+geoplana get <id> / update <id> / delete <id> [--dry-run]   # aliases: view / rm
 geoplana resolve --new-id x --old-id y --action keep-new
 geoplana context --namespace global,project:/repo
 geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
@@ -113,7 +113,7 @@ geoplana capture --namespace session:abc --kind message --content "..." --sessio
 geoplana episodes list [--session s1] [--kind note]    # browse the archive layer
 geoplana episodes get <id>                             # compressed episodes decompress transparently
 geoplana export --output backup.jsonl.gz [--layer all] # versioned backup
-geoplana import backup.jsonl.gz                        # existing ids are skipped
+geoplana import backup.jsonl.gz [--dry-run]            # existing ids are skipped
 
 geoplana stats            # storage usage
 geoplana stats --perf     # plus latency percentiles (p50/p95/p99) per hook/search/capture event

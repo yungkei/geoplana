@@ -105,7 +105,7 @@ shim 是双代同体的 —— 同一个文件在加载时自动适配 opencode 
 geoplana save --namespace global --type decision --content "使用 Valkey 缓存" --importance 0.9
 geoplana search "缓存方案" [--namespace a,b] [--limit 20]
 geoplana list [--namespace a,b] [--type decision]      # 别名: ls
-geoplana get <id> / update <id> / delete <id>          # 别名: view / rm
+geoplana get <id> / update <id> / delete <id> [--dry-run]   # 别名: view / rm
 geoplana resolve --new-id x --old-id y --action keep-new
 geoplana context --namespace global,project:/repo
 geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
@@ -113,7 +113,7 @@ geoplana capture --namespace session:abc --kind message --content "..." --sessio
 geoplana episodes list [--session s1] [--kind note]    # 浏览无损归档层
 geoplana episodes get <id>                             # 压缩记录读取时透明解压
 geoplana export --output backup.jsonl.gz [--layer all] # 版本化备份
-geoplana import backup.jsonl.gz                        # 已存在的 id 自动跳过
+geoplana import backup.jsonl.gz [--dry-run]            # 已存在的 id 自动跳过
 
 geoplana stats            # 存储用量
 geoplana stats --perf     # 另附 hook/search/capture 各事件的延迟分位数（p50/p95/p99）

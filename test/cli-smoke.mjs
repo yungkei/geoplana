@@ -119,6 +119,8 @@ await check("episodes get <id>", ["episodes", "get", episodeId], (out) =>
 const exportPath = join(home, "backup.jsonl.gz")
 await check("export", ["export", "--output", exportPath], (out) =>
   jsonOut(out).memories > 0 && existsSync(exportPath) || "export failed")
+await check("import --dry-run", ["import", exportPath, "--dry-run"], (out) =>
+  jsonOut(out).dryRun === true && jsonOut(out).skipped > 0 || "dry-run flag broken")
 await check("import (idempotent)", ["import", exportPath], (out) =>
   jsonOut(out).skipped > 0 || "did not skip existing")
 
@@ -130,6 +132,10 @@ await check("doctor", ["doctor"], (out) =>
   jsonOut(out).upToDate === true && jsonOut(out).integrity === "ok" || "doctor failed")
 
 // --- delete / rm --------------------------------------------------------------
+await check("delete --dry-run", ["delete", conflictId, "--dry-run"], (out) =>
+  jsonOut(out).dryRun === true && jsonOut(out).wouldDelete === true || "dry-run flag broken")
+await check("delete --dry-run kept the memory", ["get", conflictId], (out) =>
+  jsonOut(out).id === conflictId || "dry-run deleted the memory")
 await check("delete", ["delete", conflictId], (out) => jsonOut(out).deleted === true || "delete failed")
 await check("rm alias", ["rm", savedId], (out) => jsonOut(out).deleted === true || "rm alias broken")
 

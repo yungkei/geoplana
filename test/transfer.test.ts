@@ -60,6 +60,24 @@ describe("export / import", () => {
     expect(second.skipped).toBe(1)
   })
 
+  it("dry-run import reports the counts but writes nothing", async () => {
+    const src = makeGeoplana()
+    src.memories.save({ namespace: "global", type: "fact", content: "一条待导入的事实" })
+    const path = join(dir, "dry.jsonl.gz")
+    await exportAll(src.storage, path)
+
+    const dst = makeGeoplana()
+    const preview = await importFrom(dst.storage, path, { dryRun: true })
+    expect(preview.memories).toBe(1)
+    expect(preview.skipped).toBe(0)
+    // the preview must not have inserted anything
+    expect(dst.storage.listMemories({ limit: 10 })).toHaveLength(0)
+
+    // the real import still works afterwards
+    const imported = await importFrom(dst.storage, path)
+    expect(imported.memories).toBe(1)
+  })
+
   it("layer filter exports only one layer", async () => {
     const src = makeGeoplana()
     src.memories.save({ namespace: "global", type: "fact", content: "一条事实" })

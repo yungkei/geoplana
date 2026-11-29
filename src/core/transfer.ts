@@ -69,9 +69,17 @@ export async function exportAll(
 /**
  * Import a geoplana export/backup file. Existing ids are skipped
  * (import never overwrites). Returns inserted counts.
+ *
+ * With `dryRun` nothing is written: the file is still parsed and counted,
+ * so the caller can see exactly what an import would change.
  */
-export async function importFrom(storage: Storage, path: string): Promise<ImportResult> {
+export async function importFrom(
+  storage: Storage,
+  path: string,
+  opts: { dryRun?: boolean } = {},
+): Promise<ImportResult> {
   if (!existsSync(path)) throw new Error(`file not found: ${path}`)
+  const dryRun = opts.dryRun === true
   const source = createReadStream(path)
   const stream = path.endsWith(".gz") ? source.pipe(createGunzip()) : source
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
@@ -106,7 +114,7 @@ export async function importFrom(storage: Storage, path: string): Promise<Import
       if (storage.getMemory(m.id)) {
         skipped++
       } else {
-        storage.insertMemory(m)
+        if (!dryRun) storage.insertMemory(m)
         memories++
       }
     } else if (row.layer === "episode") {
@@ -115,7 +123,7 @@ export async function importFrom(storage: Storage, path: string): Promise<Import
       if (storage.getEpisode(e.id)) {
         skipped++
       } else {
-        storage.insertEpisode(e)
+        if (!dryRun) storage.insertEpisode(e)
         episodes++
       }
     }

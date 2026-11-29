@@ -90,8 +90,29 @@ const update = defineCommand({
 
 const del = defineCommand({
   meta: { name: "delete", description: "Delete a memory" },
-  args: { id: { type: "positional", required: true } },
-  run: async ({ args }) => withGeoplana((p) => print({ deleted: p.memories.delete(args.id) })),
+  args: {
+    id: { type: "positional", required: true },
+    dryRun: {
+      type: "boolean",
+      default: false,
+      alias: ["dry-run"],
+      description: "preview only, do not write",
+    },
+  },
+  run: async ({ args }) =>
+    withGeoplana((p) => {
+      if (args.dryRun) {
+        // preview: report what would go, without touching the store
+        const memory = p.memories.get(args.id)
+        return print({
+          dryRun: true,
+          id: args.id,
+          wouldDelete: Boolean(memory),
+          memory: memory ?? null,
+        })
+      }
+      return print({ deleted: p.memories.delete(args.id) })
+    }),
 })
 
 const list = defineCommand({
@@ -474,11 +495,20 @@ const importCmd = defineCommand({
     name: "import",
     description: "Import a geoplana export/backup file (existing ids are skipped)",
   },
-  args: { file: { type: "positional", required: true } },
+  args: {
+    file: { type: "positional", required: true },
+    dryRun: {
+      type: "boolean",
+      default: false,
+      alias: ["dry-run"],
+      description: "preview only, do not write",
+    },
+  },
   run: async ({ args }) =>
     withGeoplana(async (p) => {
       const { importFrom } = await import("../core/transfer.js")
-      print(await importFrom(p.storage, args.file))
+      const result = await importFrom(p.storage, args.file, { dryRun: args.dryRun })
+      return print(args.dryRun ? { dryRun: true, ...result } : result)
     }),
 })
 
