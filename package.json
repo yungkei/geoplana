@@ -38,20 +38,23 @@
   "homepage": "https://github.com/yungkei/geoplana#readme",
   "bugs": "https://github.com/yungkei/geoplana/issues",
   "files": [
-    "dist"
+    "dist",
+    "README-zh.md"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "dev": "tsup --watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
-    "check:i18n": "node test/check-i18n.mjs"
+    "check:i18n": "node test/check-i18n.mjs",
+    "check:tarball": "node test/check-tarball.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
