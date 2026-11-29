@@ -86,171 +86,21 @@ function rowToEpisode(row: EpisodeRow): Episode {
 }
 
 // ---------------------------------------------------------------------------
-// FTS query building
+// FTS query building (tokenization shared with the search layer)
 // ---------------------------------------------------------------------------
 
-const MIN_FTS_TERM_CHARS = 3 // trigram tokenizer cannot match shorter terms
-
-function splitTerms(query: string): string[] {
-  return query
-    .split(/[\s,，。、；;：:！!？?()（）[\]{}"']+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0)
-}
-
-/**
- * Scripts written without spaces between words need n-gram query expansion
- * (the trigram index matches exact substrings, so a long sentence as one
- * term would never match). Covers: CJK unified + ext-A + compat, Japanese
- * kana, Korean Hangul, Thai, Lao, Khmer, Myanmar.
- */
-const SPACELESS_SCRIPT_PATTERN = /[㐀-䶿一-鿿豈-﫿぀-ゟ゠-ヿ가-힯ᄀ-ᅟ฀-๿ເ-໿က-ၟក-៹]/
-
-/**
- * English stopwords carry no retrieval signal but match nearly every document
- * through the trigram index ("the" is a substring of "the", "other", ...).
- * Dropping them prevents false-positive hits driven purely by glue words.
- * CJK terms are unaffected (they are n-gram expanded, never in this list).
- * If filtering would leave no terms at all, the originals are kept.
- */
+import { tokenizeQuery } from "./query-terms.js"
 
 /**
  * Build an FTS5 query from free text.
  * ASCII terms are quoted phrases; CJK terms are expanded into sliding
  * 3-char grams joined with OR, because the trigram tokenizer matches
  * exact substrings (a long CJK sentence as one term would never match).
- */
-const FTS_STOPWORDS = new Set([
-  "a",
-  "an",
-  "am",
-  "are",
-  "is",
-  "it",
-  "to",
-  "in",
-  "on",
-  "of",
-  "we",
-  "he",
-  "me",
-  "my",
-  "us",
-  "do",
-  "be",
-  "by",
-  "at",
-  "or",
-  "if",
-  "as",
-  "so",
-  "up",
-  "no",
-  "go",
-  "i",
-  "the",
-  "and",
-  "for",
-  "was",
-  "were",
-  "what",
-  "why",
-  "how",
-  "did",
-  "does",
-  "with",
-  "this",
-  "that",
-  "from",
-  "have",
-  "has",
-  "not",
-  "you",
-  "your",
-  "our",
-  "who",
-  "when",
-  "where",
-  "which",
-  "can",
-  "could",
-  "should",
-  "would",
-  "will",
-  "shall",
-  "may",
-  "might",
-  "must",
-  "about",
-  "into",
-  "over",
-  "after",
-  "before",
-  "because",
-  "but",
-  "all",
-  "any",
-  "she",
-  "her",
-  "him",
-  "his",
-  "its",
-  "they",
-  "them",
-  "their",
-  "there",
-  "here",
-  "out",
-  "off",
-  "too",
-  "very",
-  "just",
-  "tell",
-  "give",
-  "show",
-  "let",
-  "get",
-  "got",
-])
-
-/**
- * Build an FTS5 query from free text.
- * ASCII terms are quoted phrases; CJK terms are expanded into sliding
- * 3-char grams joined with OR, because the trigram tokenizer matches
- * exact substrings (a long CJK sentence as one term would never match).
- * Stopwords are dropped from both the FTS terms and the mandatory LIKE
- * short-term filters; a query made only of stopwords falls back to the
- * raw terms so it still searches something.
  */
 function buildFtsQuery(query: string): { fts: string; shortTerms: string[] } {
-  const ftsTerms: string[] = []
-  const shortTerms: string[] = []
-  const rawFtsTerms: string[] = []
-  const rawShortTerms: string[] = []
-  for (const term of splitTerms(query)) {
-    const chars = [...term]
-    if (chars.length < MIN_FTS_TERM_CHARS) {
-      rawShortTerms.push(term)
-      if (!FTS_STOPWORDS.has(term.toLowerCase())) shortTerms.push(term)
-      continue
-    }
-    if (SPACELESS_SCRIPT_PATTERN.test(term)) {
-      const grams = new Set<string>()
-      for (let i = 0; i + MIN_FTS_TERM_CHARS <= chars.length; i++) {
-        grams.add(chars.slice(i, i + MIN_FTS_TERM_CHARS).join(""))
-      }
-      ftsTerms.push(...grams)
-      rawFtsTerms.push(...grams)
-    } else {
-      rawFtsTerms.push(term)
-      if (!FTS_STOPWORDS.has(term.toLowerCase())) ftsTerms.push(term)
-    }
-  }
-  // fallback: a query made only of stopwords must still search something
-  const effectiveFts = ftsTerms.length > 0 ? ftsTerms : rawFtsTerms
-  const effectiveShort = ftsTerms.length > 0 || shortTerms.length > 0 ? shortTerms : rawShortTerms
-  const fts = effectiveFts.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ")
-  return { fts, shortTerms: effectiveShort }
+  const { ftsTokens, shortTokens } = tokenizeQuery(query)
+  const fts = ftsTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ")
+  return { fts, shortTerms: shortTokens }
 }
 
 function likeClauses(column: string, terms: string[]): { sql: string; params: string[] } {

@@ -141,4 +141,94 @@ describe("ContextService", () => {
     })
     expect(natural.length).toBeGreaterThan(0)
   })
+
+  it("ranks full-coverage memories above high-importance partial matches", () => {
+    const p = makeGeoplana()
+    // matches only one query token but has high importance
+    p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "cache invalidation strategy settled for the session store",
+      importance: 0.9,
+    })
+    // covers the whole query at default importance
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "cache layer uses valkey for session data",
+      importance: 0.5,
+    })
+    const hits = p.search.search({
+      query: "cache layer valkey session data",
+      namespaces: ["global"],
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(2)
+    expect(hits[0]!.memory!.content).toContain("valkey")
+  })
+
+  it("marks only surfaced hits as accessed, not the whole candidate pool", () => {
+    const p = makeGeoplana()
+    const a = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "deploy runbook covers rollback steps",
+      importance: 0.9,
+    })
+    const b = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "deploy runbook appendix with extra rollback notes",
+      importance: 0.1,
+    })
+    const hits = p.search.search({
+      query: "deploy runbook rollback",
+      namespaces: ["global"],
+      limit: 1,
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(1)
+    // storage.getMemory does not touch; memories.get would bump access_count
+    const surfaced = p.storage.getMemory(hits[0]!.id)!
+    expect(surfaced.accessCount).toBeGreaterThanOrEqual(1)
+    const notSurfaced = p.storage.getMemory(
+      hits[0]!.id === a.memory.id ? b.memory.id : a.memory.id,
+    )!
+    expect(notSurfaced.accessCount).toBe(0)
+  })
+
+  it("tag filter over-fetches so tagged matches are not under-filled", () => {
+    const p = makeGeoplana()
+    for (let i = 0; i < 5; i++) {
+      p.memories.save({
+        namespace: "global",
+        type: "fact",
+        content: `runbook chapter ${i} covers deploy rollback`,
+        importance: 0.9 - i * 0.1,
+      })
+    }
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "runbook appendix covers deploy rollback",
+      tags: ["keep"],
+      importance: 0.1,
+    })
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "runbook glossary covers deploy rollback",
+      tags: ["keep"],
+      importance: 0.05,
+    })
+    const hits = p.search.search({
+      query: "runbook deploy rollback",
+      namespaces: ["global"],
+      tags: ["keep"],
+      limit: 2,
+      includeEpisodes: false,
+    })
+    expect(hits).toHaveLength(2)
+    expect(hits.every((h) => h.memory!.tags.includes("keep"))).toBe(true)
+  })
 })

@@ -238,15 +238,20 @@ const stats = defineCommand({
       default: false,
       description: "include p50/p95/p99 latency per event over the last 30 days",
     },
+    days: {
+      type: "string",
+      description: "perf window in days (default 30)",
+    },
   },
   run: async ({ args }) =>
     withGeoplana(async (p) => {
       const base = p.retention.stats()
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
+      const days = args.days ? Number(args.days) : 30
       print({
         ...base,
-        perf: aggregateMetrics(p.storage.metricsSince(Date.now() - 30 * 86_400_000)),
+        perf: aggregateMetrics(p.storage.metricsSince(Date.now() - days * 86_400_000)),
       })
     }),
 })
