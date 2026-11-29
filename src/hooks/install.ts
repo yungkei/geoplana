@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { buildFingerprint } from "../build-info.js"
 
 export interface InstallResult {
   agent: string
@@ -10,6 +11,7 @@ export interface InstallResult {
   targetPath?: string
   instructionPath?: string
   config?: unknown
+  mcpConfig?: McpEntryUpdate
   note: string
 }
 
@@ -112,6 +114,91 @@ export function installClaudeCode(opts: { dryRun: boolean }): InstallResult {
 // Detection below only REPORTS the installed host generation to the user.
 // ---------------------------------------------------------------------------
 
+export interface McpEntryUpdate {
+  /** path of the host config that was inspected */
+  configPath: string
+  /** true when the file was rewritten (the host then restarts the server) */
+  changed: boolean
+  action: "added" | "stamped" | "unchanged" | "unparsable" | "jsonc"
+  /** build fingerprint written into the server entry */
+  fingerprint: string
+}
+
+/**
+ * Ensure the host config registers the geoplana MCP server, and stamp it
+ * with the fingerprint of the installed build.
+ *
+ * Two jobs in one write:
+ *
+ * 1. The MCP entry is what makes the tools available at all, so setup
+ *    finishes the wiring instead of only printing a snippet to paste.
+ * 2. The MCP server is a long-lived stdio process: it keeps serving the
+ *    build it was started with. The host watches its config and restarts the
+ *    server when the config content changes, so stamping the build
+ *    fingerprint turns "the package was upgraded" into "the server is
+ *    restarted onto the new build". Without the stamp an upgrade silently
+ *    leaves the running server on the old code.
+ *
+ * The write is surgical: every other key of the config is preserved, and a
+ * config that cannot be parsed (JSONC with comments) is left untouched.
+ */
+export function ensureOpencodeMcpEntry(
+  opts: { configPath?: string; fingerprint?: string } = {},
+): McpEntryUpdate {
+  const configPath = opts.configPath ?? join(homedir(), ".config", "opencode", "opencode.json")
+  const fingerprint = opts.fingerprint ?? buildFingerprint()
+  // a host that uses opencode.jsonc would read two configs if we created
+  // opencode.json next to it - leave that host alone and report it
+  if (!existsSync(configPath) && existsSync(configPath.replace(/\.json$/, ".jsonc"))) {
+    return { configPath, changed: false, action: "jsonc", fingerprint }
+  }
+  let original = ""
+  let config: Record<string, unknown> = {}
+  if (existsSync(configPath)) {
+    original = readFileSync(configPath, "utf8")
+    try {
+      config = JSON.parse(original) as Record<string, unknown>
+    } catch {
+      // comments or trailing commas: never rewrite a file we cannot parse
+      return { configPath, changed: false, action: "unparsable", fingerprint }
+    }
+  }
+  const mcp = (config.mcp ?? {}) as Record<string, unknown>
+  const servers = (mcp.servers ?? {}) as Record<string, unknown>
+  // V2 hosts read mcp.servers.<name>, V1 hosts read mcp.<name>; both accept
+  // the V1 shape, so an existing entry is stamped where it already lives and
+  // a missing one is created in the V1 shape.
+  const inV2 = servers.geoplana !== undefined
+  const existed = inV2 || mcp.geoplana !== undefined
+  const holder = inV2 ? servers : mcp
+  const entry = { ...((holder.geoplana ?? {}) as Record<string, unknown>) }
+  if (entry.type === undefined) entry.type = "local"
+  if (entry.command === undefined) entry.command = ["geoplana", "mcp"]
+  // V1 hosts only connect to entries that are explicitly enabled; V2 hosts
+  // connect automatically and ignore the field
+  if (!inV2 && entry.enabled === undefined) entry.enabled = true
+  const environment = { ...((entry.environment ?? {}) as Record<string, string>) }
+  const stale = environment.GEOPLANA_BUILD !== fingerprint
+  environment.GEOPLANA_BUILD = fingerprint
+  entry.environment = environment
+  holder.geoplana = entry
+  // note: mcp.servers is only touched when it already exists - adding an
+  // empty one would make a V1 host read it as a server named "servers"
+  config.mcp = mcp
+  const serialized = `${JSON.stringify(config, null, 2)}\n`
+  const changed = serialized !== original
+  if (changed) {
+    mkdirSync(dirname(configPath), { recursive: true })
+    writeFileSync(configPath, serialized, "utf8")
+  }
+  return {
+    configPath,
+    changed,
+    action: !existed ? "added" : stale ? "stamped" : "unchanged",
+    fingerprint,
+  }
+}
+
 /**
  * Parse `opencode --version` output into the plugin API generation.
  * V1 prints a bare semver ("1.16.2"); V2 prints "opencode v2.4.2".
@@ -168,8 +255,9 @@ export function installOpencode(opts: { dryRun: boolean }): InstallResult {
         `Dry run: would copy the shim plugin to ~/.config/opencode/plugins/geoplana.js.\n` +
         `shim source: ${shimPath}\n` +
         `${opencodeDetectionNote()}\n` +
-        `Also add the MCP server to opencode.json:` +
-        ` {"mcp":{"geoplana":{"type":"local","command":["geoplana","mcp"]}}}`,
+        `Would also ensure the MCP server entry in ~/.config/opencode/opencode.json ` +
+        `(build stamp ${buildFingerprint()}), which makes the host restart the MCP server ` +
+        `so it serves the installed build.`,
     }
   }
   const targetDir = join(homedir(), ".config", "opencode", "plugins")
@@ -189,15 +277,25 @@ export function installOpencode(opts: { dryRun: boolean }): InstallResult {
   // memory protocol instructions so the agent knows how to use geoplana
   const instructionPath = join(homedir(), ".config", "opencode", "AGENTS.md")
   writeInstructionBlock(instructionPath)
+  // register the MCP server and stamp the build, so the host restarts the
+  // server onto the installed build instead of serving the old one
+  const mcpConfig = ensureOpencodeMcpEntry()
+  const manualEntry = ` {"mcp":{"geoplana":{"type":"local","command":["geoplana","mcp"]}}}`
+  const mcpNote =
+    mcpConfig.action === "unparsable"
+      ? `Could not update ${mcpConfig.configPath} (not plain JSON) - add the MCP server manually:${manualEntry}`
+      : mcpConfig.action === "jsonc"
+        ? `${mcpConfig.configPath.replace(/\.json$/, ".jsonc")} is in use - add the MCP server manually:${manualEntry}`
+        : `MCP server entry ${mcpConfig.action} in ${mcpConfig.configPath} ` +
+          `(build ${mcpConfig.fingerprint}); the host restarts the MCP server on config change.`
   return {
     agent: "opencode",
     written: true,
     targetPath: target,
     instructionPath,
+    mcpConfig,
     note:
       "Shim plugin installed (dual-generation: one file adapts to opencode V1 and V2). " +
-      `${opencodeDetectionNote()} ` +
-      "Also add the MCP server to opencode.json: " +
-      ' {"mcp":{"geoplana":{"type":"local","command":["geoplana","mcp"]}}}',
+      `${opencodeDetectionNote()} ${mcpNote}`,
   }
 }

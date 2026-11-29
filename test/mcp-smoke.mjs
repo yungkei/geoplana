@@ -75,6 +75,10 @@ check(
   "stats reports storage and perf array",
   typeof stats.memories === "number" && Array.isArray(stats.perf),
 )
+check(
+  "stats reports the running build",
+  typeof stats.build?.version === "string" && "stamp" in stats.build,
+)
 
 await client.close()
 rmSync(home, { recursive: true, force: true })

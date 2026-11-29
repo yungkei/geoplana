@@ -79,13 +79,15 @@ Writes hooks into `~/.claude/settings.json`: inject memories at session start �
 geoplana setup opencode
 ```
 
-Copies the shim plugin to `~/.config/opencode/plugins/`, then add to `opencode.json`:
+Copies the shim plugin to `~/.config/opencode/plugins/` and registers the MCP server in `opencode.json` (other settings are preserved):
 
 ```json
 { "mcp": { "geoplana": { "type": "local", "command": ["geoplana", "mcp"] } } }
 ```
 
 The shim is dual-generation — one file adapts at load time to both the opencode **V1** (≥1.16.2) and **V2** plugin APIs, so there is no version-specific artifact to choose. `setup` detects the installed opencode generation and reports compatibility.
+
+`setup` also stamps the server entry with the fingerprint of the installed build. The MCP server is a long-lived process, so after an upgrade the running one would keep serving the old code; the stamp makes opencode restart it onto the new build. Re-run `geoplana setup opencode` after every upgrade (`/reload` in opencode works too). `geoplana doctor` prints the installed build, `memory_stats` reports the build the running server was started with — if the two differ, the server is stale.
 
 ### Any MCP agent
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { type ArgsDef, type CommandDef, defineCommand, renderUsage, runMain } from "citty"
+import { buildFingerprint } from "../build-info.js"
 import { loadConfig } from "../config.js"
 import { Geoplana } from "../core/geoplana.js"
 import { createStorage } from "../storage/index.js"
@@ -266,6 +267,7 @@ const doctor = defineCommand({
       const version = p.storage.schemaVersion()
       print({
         appVersion: APP_VERSION,
+        build: buildFingerprint(),
         schemaVersion: version,
         supportedSchemaVersion: MIGRATIONS.length,
         upToDate: version === MIGRATIONS.length,

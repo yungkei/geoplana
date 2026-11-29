@@ -1,11 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { Geoplana } from "../src/core/geoplana.js"
 import { COMPACTION_TEMPLATE, normalizeClaudePayload, readTranscript } from "../src/hooks/events.js"
 import { handleEvent } from "../src/hooks/handler.js"
-import { parseOpencodeGeneration } from "../src/hooks/install.js"
+import { ensureOpencodeMcpEntry, parseOpencodeGeneration } from "../src/hooks/install.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
 
@@ -188,5 +188,93 @@ describe("opencode generation detection", () => {
 
   it("returns null for unparseable output", () => {
     expect(parseOpencodeGeneration("not a version")).toBeNull()
+  })
+})
+
+describe("opencode MCP entry", () => {
+  const fingerprint = "1.1.0-testbuild"
+
+  it("registers the MCP server and stamps the build", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    const result = ensureOpencodeMcpEntry({ configPath, fingerprint })
+    expect(result.action).toBe("added")
+    expect(result.changed).toBe(true)
+    const config = JSON.parse(readFileSync(configPath, "utf8"))
+    expect(config.mcp.geoplana.type).toBe("local")
+    expect(config.mcp.geoplana.command).toEqual(["geoplana", "mcp"])
+    expect(config.mcp.geoplana.enabled).toBe(true)
+    expect(config.mcp.geoplana.environment.GEOPLANA_BUILD).toBe(fingerprint)
+  })
+
+  it("keeps unrelated config keys untouched", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    writeFileSync(
+      configPath,
+      JSON.stringify({ provider: { acme: { options: {} } }, mcp: { other: { type: "local" } } }),
+    )
+    ensureOpencodeMcpEntry({ configPath, fingerprint })
+    const config = JSON.parse(readFileSync(configPath, "utf8"))
+    expect(config.provider).toEqual({ acme: { options: {} } })
+    expect(config.mcp.other).toEqual({ type: "local" })
+    expect(config.mcp.geoplana.command).toEqual(["geoplana", "mcp"])
+  })
+
+  it("is idempotent: a second run with the same build changes nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    ensureOpencodeMcpEntry({ configPath, fingerprint })
+    const second = ensureOpencodeMcpEntry({ configPath, fingerprint })
+    expect(second.action).toBe("unchanged")
+    expect(second.changed).toBe(false)
+  })
+
+  it("rewrites the stamp when the build changed, so the host restarts the server", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    ensureOpencodeMcpEntry({ configPath, fingerprint })
+    const updated = ensureOpencodeMcpEntry({ configPath, fingerprint: "1.2.0-newbuild" })
+    expect(updated.action).toBe("stamped")
+    expect(updated.changed).toBe(true)
+    const config = JSON.parse(readFileSync(configPath, "utf8"))
+    expect(config.mcp.geoplana.environment.GEOPLANA_BUILD).toBe("1.2.0-newbuild")
+  })
+
+  it("stamps a V2-style entry where it already lives", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        mcp: { servers: { geoplana: { type: "local", command: ["geoplana", "mcp"] } } },
+      }),
+    )
+    const result = ensureOpencodeMcpEntry({ configPath, fingerprint })
+    expect(result.action).toBe("stamped")
+    const config = JSON.parse(readFileSync(configPath, "utf8"))
+    expect(config.mcp.servers.geoplana.environment.GEOPLANA_BUILD).toBe(fingerprint)
+    expect(config.mcp.geoplana).toBeUndefined()
+  })
+
+  it("never rewrites a config it cannot parse", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    const original = '{\n  // comment\n  "mcp": {}\n}\n'
+    writeFileSync(configPath, original)
+    const result = ensureOpencodeMcpEntry({ configPath, fingerprint })
+    expect(result.action).toBe("unparsable")
+    expect(result.changed).toBe(false)
+    expect(readFileSync(configPath, "utf8")).toBe(original)
+  })
+
+  it("does not create a competing config when the host uses opencode.jsonc", () => {
+    const dir = mkdtempSync(join(tmpdir(), "geoplana-mcp-entry-"))
+    const configPath = join(dir, "opencode.json")
+    writeFileSync(join(dir, "opencode.jsonc"), "{}\n")
+    const result = ensureOpencodeMcpEntry({ configPath, fingerprint })
+    expect(result.action).toBe("jsonc")
+    expect(result.changed).toBe(false)
+    expect(existsSync(configPath)).toBe(false)
   })
 })

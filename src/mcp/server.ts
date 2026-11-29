@@ -10,6 +10,7 @@ import {
   SearchInputSchema,
   UpdateMemoryInputSchema,
 } from "../types.js"
+import { APP_VERSION } from "../version.js"
 
 function json(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] }
@@ -143,7 +144,16 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
       },
     },
     async ({ perf, days }) => {
-      const stats = geoplana.retention.stats()
+      const stats = {
+        ...geoplana.retention.stats(),
+        // which build this server process actually runs, and which build the
+        // host launched it for - a mismatch means the host is still serving
+        // an older install (re-run `geoplana setup opencode` to refresh it)
+        build: {
+          version: APP_VERSION,
+          stamp: process.env.GEOPLANA_BUILD ?? null,
+        },
+      }
       if (!perf) return json(stats)
       const { aggregateMetrics } = await import("../core/metrics.js")
       const rows = geoplana.storage.metricsSince(Date.now() - days * 86_400_000)

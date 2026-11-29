@@ -79,13 +79,15 @@ geoplana setup claude-code
 geoplana setup opencode
 ```
 
-复制 shim 插件到 `~/.config/opencode/plugins/`，并在 `opencode.json` 中加入：
+复制 shim 插件到 `~/.config/opencode/plugins/`，并在 `opencode.json` 中注册 MCP 服务（其余设置保持不变）：
 
 ```json
 { "mcp": { "geoplana": { "type": "local", "command": ["geoplana", "mcp"] } } }
 ```
 
 shim 是双代同体的 —— 同一个文件在加载时自动适配 opencode **V1**（≥1.16.2）与 **V2** 两套插件 API，无需按版本选择产物。`setup` 会检测本机安装的 opencode 世代并报告兼容性。
+
+`setup` 还会把当前构建的指纹写入该服务条目。MCP 服务是长驻进程，升级后正在运行的那个仍会继续跑旧代码；指纹让 opencode 重启它、换上新构建。每次升级后重跑一次 `geoplana setup opencode`（在 opencode 里 `/reload` 也可以）。`geoplana doctor` 打印已安装的构建，`memory_stats` 报告运行中服务启动时的构建 —— 两者不一致就说明服务是旧的。
 
 ### 接入任意 MCP agent
 
