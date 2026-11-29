@@ -252,17 +252,22 @@ const mcp = defineCommand({
 const stats = defineCommand({
   meta: {
     name: "stats",
-    description: "Show storage usage and retention status; --perf adds latency percentiles",
+    description:
+      "Show storage usage and retention status; --perf adds latency percentiles and outcome counters",
   },
   args: {
     perf: {
       type: "boolean",
       default: false,
-      description: "include p50/p95/p99 latency per event over the last 30 days",
+      description: "include p50/p95/p99 per event over the last 30 days",
     },
     days: {
       type: "string",
       description: "perf window in days (default 30)",
+    },
+    event: {
+      type: "string",
+      description: "only these metric events (comma-separated, e.g. search,hook:recall:hits)",
     },
   },
   run: async ({ args }) =>
@@ -271,9 +276,27 @@ const stats = defineCommand({
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
       const days = args.days ? Number(args.days) : 30
+      const since = Date.now() - days * 86_400_000
+      const rows = p.storage.metricsSince(since)
+      const wanted = args.event
+        ? new Set(
+            args.event
+              .split(",")
+              .map((e) => e.trim())
+              .filter(Boolean),
+          )
+        : null
+      const perf = aggregateMetrics(rows).filter((m) => !wanted || wanted.has(m.event))
       print({
         ...base,
-        perf: aggregateMetrics(p.storage.metricsSince(Date.now() - days * 86_400_000)),
+        perf: {
+          windowDays: days,
+          // metric rows are pruned with the hot window, so the sample history
+          // can be shorter than the requested window - report it instead of
+          // pretending the full window is covered
+          oldestSampleAt: rows.length > 0 ? rows[rows.length - 1]!.createdAt : null,
+          events: perf,
+        },
       })
     }),
 })

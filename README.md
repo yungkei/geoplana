@@ -115,8 +115,9 @@ geoplana episodes get <id>                             # compressed episodes dec
 geoplana export --output backup.jsonl.gz [--layer all] # versioned backup
 geoplana import backup.jsonl.gz [--dry-run]            # existing ids are skipped
 
-geoplana stats            # storage usage
-geoplana stats --perf     # plus latency percentiles (p50/p95/p99) per hook/search/capture event
+geoplana stats            # storage usage, memory mix, namespace spread
+geoplana stats --perf     # plus per-event latency percentiles and outcome counters
+geoplana stats --perf --event search,hook:recall:hits   # only these metric events
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio

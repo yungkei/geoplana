@@ -568,6 +568,34 @@ export class SqliteStorage implements Storage {
     return row.n
   }
 
+  memoryTypeCounts(): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT type, COUNT(*) AS n FROM memories
+         WHERE superseded_by IS NULL GROUP BY type ORDER BY n DESC`,
+      )
+      .all() as Array<{ type: string; n: number }>
+    return Object.fromEntries(rows.map((r) => [r.type, r.n]))
+  }
+
+  namespaceKindCounts(): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           CASE
+             WHEN namespace = 'global' THEN 'global'
+             WHEN namespace LIKE 'project:%' THEN 'project'
+             WHEN namespace LIKE 'session:%' THEN 'session'
+             ELSE 'other'
+           END AS kind,
+           COUNT(*) AS n
+         FROM memories WHERE superseded_by IS NULL
+         GROUP BY kind ORDER BY n DESC`,
+      )
+      .all() as Array<{ kind: string; n: number }>
+    return Object.fromEntries(rows.map((r) => [r.kind, r.n]))
+  }
+
   oldestTimestamps(): { episode: number | null; memory: number | null } {
     const ep = this.db.prepare(`SELECT MIN(created_at) AS t FROM episodes`).get() as {
       t: number | null

@@ -1,15 +1,52 @@
 import type { MetricRow } from "../storage/storage.js"
 
+/**
+ * What a metric row measures.
+ *
+ * - `latency`: the value is a duration in milliseconds
+ * - `counter`: the value is an outcome count (hits, conflicts, ...)
+ *
+ * Both live in the same table and column, so the kind has to be explicit -
+ * otherwise "p95 = 1" means "1 ms" for one event and "1 hit" for another.
+ */
+export type MetricKind = "latency" | "counter"
+
+/**
+ * Events that record an outcome count rather than a duration.
+ * Kept as a set (not a schema column) so the metric table stays unchanged.
+ */
+export const COUNTER_EVENTS = new Set([
+  /** hits returned per recall */
+  "hook:recall:hits",
+  /** prompts too short to search */
+  "hook:recall:skipped",
+  /** hits returned per search */
+  "search:hits",
+  /** conflicting memories reported per save */
+  "save:conflicts",
+])
+
+export function metricKind(event: string): MetricKind {
+  return COUNTER_EVENTS.has(event) ? "counter" : "latency"
+}
+
 export interface PerfSummary {
   event: string
+  kind: MetricKind
+  /** unit of the measured value: "ms" for latency, "count" for counters */
+  unit: "ms" | "count"
   count: number
+  /** mean of the measured values (rounded to 2 decimals) */
   mean: number
+  min: number
   p50: number
   p95: number
   p99: number
   max: number
-  /** samples with value 0 — e.g. the zero-hit share for outcome counters */
-  zeros: number
+  /** counter events only: samples with value 0 (e.g. recalls that found nothing) */
+  zeros?: number
+  /** counter events only: share of samples with value 0 (0..1) */
+  zeroRate?: number
 }
 
 /** nearest-rank percentile on a sorted-ascending sample list */
@@ -19,9 +56,17 @@ function percentile(sorted: number[], p: number): number {
   return sorted[idx]!
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
 /**
- * Group latency samples by event and compute summary statistics.
- * Used by `geoplana stats --perf`.
+ * Group metric samples by event and compute summary statistics.
+ * Used by `geoplana stats --perf` and the `memory_stats` MCP tool.
+ *
+ * Latency events report duration percentiles; counter events report the
+ * outcome distribution plus the zero rate, which is the production signal
+ * for recall quality (a rising zero rate means the retrieval is missing).
  */
 export function aggregateMetrics(rows: MetricRow[]): PerfSummary[] {
   const groups = new Map<string, number[]>()
@@ -31,19 +76,28 @@ export function aggregateMetrics(rows: MetricRow[]): PerfSummary[] {
     groups.set(row.event, list)
   }
   return [...groups.entries()]
-    .map(([event, durations]) => {
-      const sorted = [...durations].sort((a, b) => a - b)
-      const sum = sorted.reduce((acc, d) => acc + d, 0)
-      return {
+    .map(([event, values]) => {
+      const sorted = [...values].sort((a, b) => a - b)
+      const sum = sorted.reduce((acc, v) => acc + v, 0)
+      const kind = metricKind(event)
+      const summary: PerfSummary = {
         event,
+        kind,
+        unit: kind === "counter" ? "count" : "ms",
         count: sorted.length,
-        mean: sorted.length > 0 ? sum / sorted.length : 0,
+        mean: round2(sorted.length > 0 ? sum / sorted.length : 0),
+        min: sorted.length > 0 ? sorted[0]! : 0,
         p50: percentile(sorted, 50),
         p95: percentile(sorted, 95),
         p99: percentile(sorted, 99),
         max: sorted.length > 0 ? sorted[sorted.length - 1]! : 0,
-        zeros: sorted.filter((d) => d === 0).length,
       }
+      if (kind === "counter") {
+        const zeros = sorted.filter((v) => v === 0).length
+        summary.zeros = zeros
+        summary.zeroRate = round2(sorted.length > 0 ? zeros / sorted.length : 0)
+      }
+      return summary
     })
     .sort((a, b) => a.event.localeCompare(b.event))
 }

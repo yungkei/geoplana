@@ -156,8 +156,18 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
       }
       if (!perf) return json(stats)
       const { aggregateMetrics } = await import("../core/metrics.js")
-      const rows = geoplana.storage.metricsSince(Date.now() - days * 86_400_000)
-      return json({ ...stats, perf: aggregateMetrics(rows) })
+      const since = Date.now() - days * 86_400_000
+      const rows = geoplana.storage.metricsSince(since)
+      return json({
+        ...stats,
+        perf: {
+          windowDays: days,
+          // metric rows are pruned with the hot window, so the sample history
+          // can be shorter than the requested window
+          oldestSampleAt: rows.length > 0 ? rows[rows.length - 1]!.createdAt : null,
+          events: aggregateMetrics(rows),
+        },
+      })
     },
   )
 

@@ -126,6 +126,12 @@ await check("import (idempotent)", ["import", exportPath], (out) =>
 
 // --- ops ----------------------------------------------------------------------
 await check("stats", ["stats"], (out) => typeof jsonOut(out).dbSizeMb === "number" || "bad stats")
+await check("stats --perf", ["stats", "--perf"], (out) =>
+  Array.isArray(jsonOut(out).perf?.events) || "perf events missing")
+await check("stats --perf --event filter", ["stats", "--perf", "--event", "search"], (out) => {
+  const events = jsonOut(out).perf?.events ?? []
+  return events.length > 0 && events.every((e) => e.event.startsWith("search")) || "event filter broken"
+})
 await check("gc --dry-run", ["gc", "--dry-run"], (out) =>
   jsonOut(out).dryRun === true || "dry-run flag broken")
 await check("doctor", ["doctor"], (out) =>

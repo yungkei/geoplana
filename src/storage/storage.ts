@@ -90,6 +90,14 @@ export interface Storage {
   tableCounts(): TableCounts
   /** memories never read since creation (usage assurance metric) */
   neverAccessedCount(): number
+  /** active memories per type - the memory mix tells whether extraction is useful */
+  memoryTypeCounts(): Record<string, number>
+  /**
+   * Active memories grouped by namespace KIND (global / project / session /
+   * other) - how far memory actually spreads across sessions. Raw namespace
+   * names are deliberately not exposed: they can contain local paths.
+   */
+  namespaceKindCounts(): Record<string, number>
   oldestTimestamps(): { episode: number | null; memory: number | null }
   integrityCheck(): string
   schemaVersion(): number

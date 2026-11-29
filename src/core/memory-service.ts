@@ -70,7 +70,12 @@ export class MemoryService {
     if (parsed.supersedes) {
       this.storage.supersede(parsed.supersedes, memory.id)
     }
-    return { memory, merged: false, conflicts: this.detectConflicts(memory) }
+    const conflicts = this.detectConflicts(memory)
+    // outcome counter: how often a save collides with existing memories.
+    // A rising rate means extraction is too fragmented (or the namespace is
+    // too noisy) - the quality signal for the memory layer.
+    this.storage.recordMetric("save:conflicts", conflicts.length)
+    return { memory, merged: false, conflicts }
   }
 
   /**

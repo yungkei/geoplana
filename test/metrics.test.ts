@@ -110,12 +110,24 @@ describe("aggregateMetrics", () => {
     expect(search.p95).toBe(95)
     expect(search.p99).toBe(99)
     expect(search.max).toBe(100)
+    expect(search.min).toBe(1)
     expect(search.mean).toBeCloseTo(50.5, 1)
     const capture = summary.find((s) => s.event === "capture")!
     expect(capture.count).toBe(1)
     expect(capture.p99).toBe(7)
-    expect(capture.zeros).toBe(0)
-    expect(search.zeros).toBe(0)
+  })
+
+  it("marks latency events as milliseconds and hides the misleading zero count", () => {
+    const rows: MetricRow[] = [
+      { id: 1, event: "search", durationMs: 0, createdAt: 1 },
+      { id: 2, event: "search", durationMs: 4, createdAt: 2 },
+    ]
+    const [summary] = aggregateMetrics(rows)
+    expect(summary?.kind).toBe("latency")
+    expect(summary?.unit).toBe("ms")
+    // a 0 ms sample is a fast call, not a failure - no zero counter here
+    expect(summary?.zeros).toBeUndefined()
+    expect(summary?.zeroRate).toBeUndefined()
   })
 
   it("counts zero-valued samples (outcome counters like recall hits)", () => {
@@ -128,7 +140,25 @@ describe("aggregateMetrics", () => {
     const [summary] = aggregateMetrics(rows)
     expect(summary?.count).toBe(4)
     expect(summary?.zeros).toBe(2)
+    expect(summary?.zeroRate).toBe(0.5)
+    expect(summary?.kind).toBe("counter")
+    expect(summary?.unit).toBe("count")
     expect(summary?.mean).toBeCloseTo(1.25, 2)
+  })
+
+  it("treats search hits and save conflicts as counters", () => {
+    const rows: MetricRow[] = [
+      { id: 1, event: "search:hits", durationMs: 0, createdAt: 1 },
+      { id: 2, event: "search:hits", durationMs: 5, createdAt: 2 },
+      { id: 3, event: "save:conflicts", durationMs: 0, createdAt: 3 },
+    ]
+    const summary = aggregateMetrics(rows)
+    const hits = summary.find((s) => s.event === "search:hits")!
+    const conflicts = summary.find((s) => s.event === "save:conflicts")!
+    expect(hits.kind).toBe("counter")
+    expect(hits.zeroRate).toBe(0.5)
+    expect(conflicts.kind).toBe("counter")
+    expect(conflicts.zeros).toBe(1)
   })
 
   it("returns an empty list for no samples", () => {

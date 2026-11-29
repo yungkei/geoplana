@@ -115,8 +115,9 @@ geoplana episodes get <id>                             # 压缩记录读取时�
 geoplana export --output backup.jsonl.gz [--layer all] # 版本化备份
 geoplana import backup.jsonl.gz [--dry-run]            # 已存在的 id 自动跳过
 
-geoplana stats            # 存储用量
-geoplana stats --perf     # 另附 hook/search/capture 各事件的延迟分位数（p50/p95/p99）
+geoplana stats            # 存储用量、记忆类型分布、namespace 分布
+geoplana stats --perf     # 另附各事件的延迟分位数与结果计数器
+geoplana stats --perf --event search,hook:recall:hits   # 只看指定指标事件
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server

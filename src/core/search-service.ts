@@ -22,7 +22,12 @@ export class SearchService {
   search(input: SearchInput): SearchHit[] {
     const start = Date.now()
     try {
-      return this.run(input)
+      const hits = this.run(input)
+      // outcome counter: how many hits the query produced. A zero here means
+      // the search found nothing - the signal that decides whether retrieval
+      // needs work (expansion, embeddings, ...).
+      this.storage.recordMetric("search:hits", hits.length)
+      return hits
     } finally {
       this.storage.recordMetric("search", Date.now() - start)
     }

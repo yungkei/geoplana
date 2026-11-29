@@ -72,8 +72,8 @@ check("resolve with unknown ids errors cleanly", resolveErr === true)
 
 const stats = await call("memory_stats", { perf: true, days: 30 })
 check(
-  "stats reports storage and perf array",
-  typeof stats.memories === "number" && Array.isArray(stats.perf),
+  "stats reports storage and perf events",
+  typeof stats.memories === "number" && Array.isArray(stats.perf?.events),
 )
 check(
   "stats reports the running build",

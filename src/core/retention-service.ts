@@ -15,6 +15,12 @@ export interface RetentionStats {
   overQuota: boolean
   memories: number
   neverAccessed: number
+  /** share of memories never read since creation (0..1) */
+  neverAccessedRate: number
+  /** active memories per type - the memory mix */
+  memoryTypes: Record<string, number>
+  /** active memories per namespace kind (global/project/session/other) */
+  namespaceKinds: Record<string, number>
   episodes: number
   compressedEpisodes: number
   hotEpisodes: number
@@ -61,13 +67,18 @@ export class RetentionService {
     const oldest = this.storage.oldestTimestamps()
     const bytes = this.storage.sizeBytes()
     const maxMb = this.config.retention.maxStorageMb
+    const neverAccessed = this.storage.neverAccessedCount()
     return {
       dbSizeBytes: bytes,
       dbSizeMb: bytes / (1024 * 1024),
       maxStorageMb: maxMb,
       overQuota: maxMb > 0 && bytes > maxMb * 1024 * 1024,
       memories: counts.memories,
-      neverAccessed: this.storage.neverAccessedCount(),
+      neverAccessed,
+      neverAccessedRate:
+        counts.memories > 0 ? Math.round((neverAccessed / counts.memories) * 100) / 100 : 0,
+      memoryTypes: this.storage.memoryTypeCounts(),
+      namespaceKinds: this.storage.namespaceKindCounts(),
       episodes: counts.episodes,
       compressedEpisodes: counts.compressedEpisodes,
       hotEpisodes: counts.episodes - counts.compressedEpisodes,
