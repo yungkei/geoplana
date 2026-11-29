@@ -29,7 +29,9 @@ describe("schema migrations & forward compatibility", () => {
     ).run()
 
     const info = migrate(db, "0.1.0")
-    expect(info.applied).toEqual([2]) // only v2 applied
+    expect(info.applied).toEqual(
+      MIGRATIONS.map((_, i) => i + 1).slice(1), // every version after v1
+    )
     expect(schemaVersion(db)).toBe(MIGRATIONS.length)
 
     // v2 columns exist and legacy rows keep working with defaults
@@ -45,7 +47,11 @@ describe("schema migrations & forward compatibility", () => {
     const recorded = db
       .prepare(`SELECT version, app_version AS v FROM schema_migrations`)
       .all() as Array<{ version: number; v: string }>
-    expect(recorded).toEqual([{ version: 2, v: "0.1.0" }])
+    expect(recorded).toEqual(
+      MIGRATIONS.map((_, i) => i + 1)
+        .slice(1)
+        .map((version) => ({ version, v: "0.1.0" })),
+    )
     db.close()
   })
 

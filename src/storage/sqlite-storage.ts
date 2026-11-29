@@ -148,6 +148,7 @@ function likeClauses(column: string, terms: string[]): { sql: string; params: st
 import type {
   EpisodeFilter,
   MemoryFilter,
+  MetricRow,
   MigrationRecord,
   SearchRow,
   Storage,
@@ -577,5 +578,40 @@ export class SqliteStorage implements Storage {
          FROM schema_migrations ORDER BY version`,
       )
       .all() as MigrationRecord[]
+  }
+
+  recordMetric(event: string, durationMs: number): void {
+    try {
+      this.db
+        .prepare(`INSERT INTO metrics (event, duration_ms, created_at) VALUES (?, ?, ?)`)
+        .run(event, Math.max(0, Math.round(durationMs)), Date.now())
+    } catch {
+      // metrics must never break the instrumented path
+    }
+  }
+
+  metricsSince(sinceMs: number, event?: string): MetricRow[] {
+    const rows = (
+      event
+        ? this.db
+            .prepare(
+              `SELECT id, event, duration_ms AS durationMs, created_at AS createdAt
+               FROM metrics WHERE created_at >= ? AND event = ?
+               ORDER BY created_at DESC`,
+            )
+            .all(sinceMs, event)
+        : this.db
+            .prepare(
+              `SELECT id, event, duration_ms AS durationMs, created_at AS createdAt
+               FROM metrics WHERE created_at >= ?
+               ORDER BY created_at DESC`,
+            )
+            .all(sinceMs)
+    ) as MetricRow[]
+    return rows
+  }
+
+  deleteMetricsOlderThan(cutoffMs: number): number {
+    return this.db.prepare(`DELETE FROM metrics WHERE created_at < ?`).run(cutoffMs).changes
   }
 }

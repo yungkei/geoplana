@@ -1,0 +1,118 @@
+import type { Storage } from "../storage/storage.js"
+import type { Memory } from "../types.js"
+import { BENCH_DATASET, type BenchDataset } from "./bench-dataset.js"
+import { classifyIntent } from "./intent.js"
+import { SearchService } from "./search-service.js"
+import { contentHash } from "./text.js"
+
+export interface BenchCaseResult {
+  id: string
+  query: string
+  expect: string[]
+  /** 1-based rank of each expected memory in the result list; 0 = not found */
+  ranks: number[]
+}
+
+export interface BenchModeReport {
+  /** fraction of expected memories found in top-1/3/5, averaged over cases */
+  recallAt1: number
+  recallAt3: number
+  recallAt5: number
+  /** mean reciprocal rank of the first expected memory */
+  mrr: number
+  cases: BenchCaseResult[]
+}
+
+export interface BenchReport {
+  dataset: { memories: number; cases: number }
+  baseline: BenchModeReport
+  /** same queries with recall intent recognition boosting matching types */
+  intent: BenchModeReport
+  delta: { recallAt1: number; recallAt3: number; recallAt5: number; mrr: number }
+}
+
+/**
+ * Search-quality benchmark: seeds the bundled dataset into a fresh store and
+ * scores every query twice — plain FTS ranking and the intent-boosted variant
+ * — so search changes can be evaluated for regressions before release.
+ */
+export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET): BenchReport {
+  const now = Date.now()
+  for (const m of dataset.memories) {
+    const memory: Memory = {
+      id: m.id,
+      namespace: "bench",
+      type: m.type,
+      content: m.content,
+      summary: null,
+      tags: [],
+      metadata: {},
+      importance: 0.5,
+      pinned: false,
+      supersededBy: null,
+      sourceEpisodeId: null,
+      contentHash: contentHash(m.content),
+      accessCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      lastAccessedAt: null,
+    }
+    storage.insertMemory(memory)
+  }
+
+  const search = new SearchService(storage)
+  const run = (useIntent: boolean): BenchModeReport => {
+    const cases: BenchCaseResult[] = dataset.cases.map((c) => {
+      const profile = useIntent ? classifyIntent(c.query) : { intent: "lookup" as const }
+      const hits = search.search({
+        query: c.query,
+        namespaces: ["bench"],
+        limit: 10,
+        includeEpisodes: false,
+        boostTypes: profile.boostTypes,
+      })
+      const ranks = c.expect.map((id) => {
+        const idx = hits.findIndex((h) => h.memory?.id === id)
+        return idx >= 0 ? idx + 1 : 0
+      })
+      return { id: c.id, query: c.query, expect: c.expect, ranks }
+    })
+    return score(cases)
+  }
+
+  const baseline = run(false)
+  const intent = run(true)
+  return {
+    dataset: { memories: dataset.memories.length, cases: dataset.cases.length },
+    baseline,
+    intent,
+    delta: {
+      recallAt1: round4(intent.recallAt1 - baseline.recallAt1),
+      recallAt3: round4(intent.recallAt3 - baseline.recallAt3),
+      recallAt5: round4(intent.recallAt5 - baseline.recallAt5),
+      mrr: round4(intent.mrr - baseline.mrr),
+    },
+  }
+}
+
+function score(cases: BenchCaseResult[]): BenchModeReport {
+  const recallAt = (k: number): number => {
+    const perCase = cases.map(
+      (c) => c.ranks.filter((rank) => rank > 0 && rank <= k).length / c.expect.length,
+    )
+    return round4(perCase.reduce((acc, v) => acc + v, 0) / cases.length)
+  }
+  const mrr = round4(
+    cases.reduce((acc, c) => {
+      const first = Math.min(
+        ...c.ranks.map((rank) => (rank === 0 ? Number.POSITIVE_INFINITY : rank)),
+      )
+      return acc + (Number.isFinite(first) ? 1 / first : 0)
+    }, 0) / cases.length,
+  )
+  return { recallAt1: recallAt(1), recallAt3: recallAt(3), recallAt5: recallAt(5), mrr, cases }
+}
+
+function round4(value: number): number {
+  return Math.round(value * 10_000) / 10_000
+}

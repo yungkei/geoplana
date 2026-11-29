@@ -11,6 +11,15 @@ export class SearchService {
   constructor(private readonly storage: Storage) {}
 
   search(input: SearchInput): SearchHit[] {
+    const start = Date.now()
+    try {
+      return this.run(input)
+    } finally {
+      this.storage.recordMetric("search", Date.now() - start)
+    }
+  }
+
+  private run(input: SearchInput): SearchHit[] {
     const parsed = SearchInputSchema.parse(input)
     const hits: SearchHit[] = []
 

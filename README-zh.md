@@ -113,6 +113,8 @@ geoplana export --output backup.jsonl.gz [--layer all] # 版本化备份
 geoplana import backup.jsonl.gz                        # 已存在的 id 自动跳过
 
 geoplana stats            # 存储用量
+geoplana stats --perf     # 另附 hook/search/capture 各事件的延迟分位数（p50/p95/p99）
+geoplana bench            # 搜索质量评测：Recall@k + MRR，基线 vs 意图加权对比
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server

@@ -34,6 +34,14 @@ export interface MigrationRecord {
   appVersion: string | null
 }
 
+/** one runtime latency sample (hook event, search query, capture pipeline) */
+export interface MetricRow {
+  id: number
+  event: string
+  durationMs: number
+  createdAt: number
+}
+
 /**
  * Storage abstraction. Every core service depends only on this interface,
  * so the underlying engine (SQLite today) can later be swapped for a
@@ -86,4 +94,11 @@ export interface Storage {
   integrityCheck(): string
   schemaVersion(): number
   migrationHistory(): MigrationRecord[]
+
+  // -- performance metrics ---------------------------------------------------
+  /** record one latency sample; implementations must not throw */
+  recordMetric(event: string, durationMs: number): void
+  /** samples since a timestamp, newest-first, optionally one event type */
+  metricsSince(sinceMs: number, event?: string): MetricRow[]
+  deleteMetricsOlderThan(cutoffMs: number): number
 }

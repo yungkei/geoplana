@@ -29,6 +29,8 @@ export interface GcReport {
   compressed: number
   coldExported: number
   evictedMemories: number
+  /** latency samples pruned (kept for the same hot window as episodes) */
+  metricsPruned: number
   backupFile: string | null
   vacuumed: boolean
 }
@@ -187,6 +189,9 @@ export class RetentionService {
     if (!dryRun && changed) this.storage.vacuum()
     flushBackup()
 
+    // -- metrics retention: keep the same hot window as episodes --------------
+    const metricsPruned = dryRun ? 0 : this.storage.deleteMetricsOlderThan(now - r.hotDays * DAY_MS)
+
     return {
       dryRun,
       beforeMb: before / (1024 * 1024),
@@ -194,6 +199,7 @@ export class RetentionService {
       compressed,
       coldExported,
       evictedMemories: evicted,
+      metricsPruned,
       backupFile: backupFile && existsSync(backupFile) ? backupFile : null,
       vacuumed: !dryRun && changed,
     }

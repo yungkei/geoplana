@@ -14,6 +14,15 @@ import {
  * `geoplana hook <event>` and the opencode shim both delegate here.
  */
 export function handleEvent(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
+  const start = Date.now()
+  try {
+    return dispatch(p, event, payload)
+  } finally {
+    p.storage.recordMetric(`hook:${event}`, Date.now() - start)
+  }
+}
+
+function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
   const sessionNs = `session:${payload.sessionId ?? "unknown"}`
   const namespaces =
     payload.namespaces && payload.namespaces.length > 0

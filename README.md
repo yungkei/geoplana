@@ -113,6 +113,8 @@ geoplana export --output backup.jsonl.gz [--layer all] # versioned backup
 geoplana import backup.jsonl.gz                        # existing ids are skipped
 
 geoplana stats            # storage usage
+geoplana stats --perf     # plus latency percentiles (p50/p95/p99) per hook/search/capture event
+geoplana bench            # search-quality benchmark: Recall@k + MRR, baseline vs intent boost
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio

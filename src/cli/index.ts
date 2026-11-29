@@ -228,8 +228,45 @@ const mcp = defineCommand({
 })
 
 const stats = defineCommand({
-  meta: { name: "stats", description: "Show storage usage and retention status" },
-  run: async () => withGeoplana((p) => print(p.retention.stats())),
+  meta: {
+    name: "stats",
+    description: "Show storage usage and retention status; --perf adds latency percentiles",
+  },
+  args: {
+    perf: {
+      type: "boolean",
+      default: false,
+      description: "include p50/p95/p99 latency per event over the last 30 days",
+    },
+  },
+  run: async ({ args }) =>
+    withGeoplana(async (p) => {
+      const base = p.retention.stats()
+      if (!args.perf) return print(base)
+      const { aggregateMetrics } = await import("../core/metrics.js")
+      print({
+        ...base,
+        perf: aggregateMetrics(p.storage.metricsSince(Date.now() - 30 * 86_400_000)),
+      })
+    }),
+})
+
+const bench = defineCommand({
+  meta: {
+    name: "bench",
+    description:
+      "Run the bundled search-quality benchmark on a fresh in-memory store (Recall@k, MRR; baseline vs intent boost)",
+  },
+  run: async () => {
+    const { runBench } = await import("../core/bench.js")
+    const { createMemoryStorage } = await import("../storage/index.js")
+    const storage = createMemoryStorage()
+    try {
+      print(runBench(storage))
+    } finally {
+      storage.close()
+    }
+  },
 })
 
 const doctor = defineCommand({
@@ -476,6 +513,7 @@ const main = defineCommand({
     import: importCmd,
     mcp,
     stats,
+    bench,
     gc,
     doctor,
     hook,

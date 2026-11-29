@@ -61,6 +61,16 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE episodes ADD COLUMN digest TEXT;
   CREATE INDEX idx_episodes_compressed ON episodes(compressed, created_at);
   `,
+  // v3: runtime performance metrics (latency instrumentation for hooks/search/capture)
+  `
+  CREATE TABLE metrics (
+    id          INTEGER PRIMARY KEY,
+    event       TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX idx_metrics_event_time ON metrics(event, created_at);
+  `,
 ]
 
 export class SchemaTooNewError extends Error {

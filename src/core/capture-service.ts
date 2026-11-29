@@ -25,6 +25,15 @@ export class CaptureService {
    * -> deterministic structured extraction -> memories (hash-deduped).
    */
   capture(input: CaptureInput): CaptureResult | null {
+    const start = Date.now()
+    try {
+      return this.run(input)
+    } finally {
+      this.storage.recordMetric("capture", Date.now() - start)
+    }
+  }
+
+  private run(input: CaptureInput): CaptureResult | null {
     const parsed = CaptureInputSchema.parse(input)
 
     const clean = stripPrivate(parsed.content)
