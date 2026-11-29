@@ -51,7 +51,12 @@ function jsonOut(out) {
 await check("--version", ["--version"], (out) =>
   /\d+\.\d+\.\d+/.test(out) || `not a version: ${JSON.stringify(out.slice(0, 40))}`)
 await check("--help", ["--help"], (out) =>
-  out.includes("save") && out.includes("search") || "help missing commands")
+  (out.includes("save") && out.includes("search") &&
+    out.includes("Apache-2.0") && out.includes("yungkei") &&
+    out.includes("https://github.com/yungkei/geoplana")) ||
+  `help missing content: ${JSON.stringify(out.slice(0, 200))}`)
+await check("subcommand help", ["save", "--help"], (out) =>
+  out.includes("--namespace") || "subcommand help broken")
 
 // --- memory CRUD ------------------------------------------------------------
 let savedId

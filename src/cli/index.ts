@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { defineCommand, runMain } from "citty"
+import { type ArgsDef, type CommandDef, defineCommand, renderUsage, runMain } from "citty"
 import { loadConfig } from "../config.js"
 import { Geoplana } from "../core/geoplana.js"
 import { createStorage } from "../storage/index.js"
@@ -483,7 +483,8 @@ const importCmd = defineCommand({
 const main = defineCommand({
   meta: {
     name: "geoplana",
-    description: "Universal external memory for AI agents",
+    description:
+      "Universal external memory for AI agents - durable facts, decisions, and errors recalled across sessions and tools",
     version: APP_VERSION,
   },
   subCommands: {
@@ -512,4 +513,26 @@ const main = defineCommand({
   },
 })
 
-runMain(main)
+// citty's help renders only name/description/version, so wrap its renderer
+// with an author/homepage/license footer on the root usage screen.
+const ROOT_HELP_FOOTER = [
+  "Author:   yungkei (https://github.com/yungkei)",
+  "Homepage: https://github.com/yungkei/geoplana",
+  "License:  Apache-2.0",
+  "Copyright 2026 yungkei",
+].join("\n")
+
+async function showHelp<T extends ArgsDef>(
+  cmd: CommandDef<T>,
+  parent?: CommandDef<T>,
+): Promise<void> {
+  try {
+    const text = await renderUsage(cmd, parent)
+    console.log(text + "\n")
+    if (!parent) console.log(ROOT_HELP_FOOTER)
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+runMain(main, { showUsage: showHelp })
