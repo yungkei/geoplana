@@ -52,6 +52,12 @@ jobs:
       - name: MCP smoke
         run: node test/mcp-smoke.mjs
 
+      # The MCP registry manifest must agree with package.json. The registry
+      # reads the published package.json to verify ownership, so a mismatch
+      # here means the publish would be rejected.
+      - name: MCP registry manifest
+        run: npm run check:server-json
+
       # A publishable tarball must carry the code. dist/ is gitignored and
       # built by tsup, so a missing build hook would ship a package with
       # no entry point at all.

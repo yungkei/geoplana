@@ -7,7 +7,7 @@
 // This runs the same check as the CI job, so it can also be run locally
 // before publishing.
 import { execFileSync } from "node:child_process"
-import { readdirSync, rmSync } from "node:fs"
+import { readdirSync, readFileSync, rmSync } from "node:fs"
 
 // npm is a .cmd shim on Windows, which cannot be spawned directly. When the
 // script runs under npm (npm run check:tarball), npm_execpath points at the
@@ -18,6 +18,8 @@ const run = (args) =>
     ? execFileSync(process.execPath, [npmExecPath, ...args], { encoding: "utf8", shell: false })
     : execFileSync("npm", args, { encoding: "utf8", shell: true })
 
+const server = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"))
+
 const REQUIRED = [
   "package/dist/index.js",
   "package/dist/index.d.ts",
@@ -25,6 +27,7 @@ const REQUIRED = [
   "package/README.md",
   "package/README-zh.md",
   "package/LICENSE",
+  "package/server.json",
 ]
 
 // pack into a scratch directory so the repository stays clean
@@ -47,6 +50,25 @@ for (const required of REQUIRED) {
     console.log(`FAIL  ${required} is missing from the tarball`)
     failed++
   }
+}
+
+// The MCP registry verifies npm ownership by reading mcpName out of the
+// published package.json, so the packed artifact has to carry it. A
+// manifest that only exists in the repository proves nothing.
+const packedManifest = JSON.parse(
+  execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" }),
+)
+if (packedManifest.mcpName === server.name) {
+  console.log(`  OK  package/package.json carries mcpName ${packedManifest.mcpName}`)
+} else {
+  console.log(`FAIL  package/package.json mcpName is ${packedManifest.mcpName ?? "(absent)"}, expected ${server.name}`)
+  failed++
+}
+if (packedManifest.version === server.version) {
+  console.log(`  OK  package/package.json version is ${packedManifest.version}`)
+} else {
+  console.log(`FAIL  package/package.json version is ${packedManifest.version}, expected ${server.version}`)
+  failed++
 }
 
 rmSync(tarball, { force: true })

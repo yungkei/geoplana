@@ -54,14 +54,20 @@
 ## 安装
 
 ```bash
+npm install -g @yungkei/geoplana
+```
+
+数据存于 `~/.geoplana/geoplana.db`（环境变量 `GEOPLANA_HOME` 可覆盖）。
+
+开发 geoplana 本身：
+
+```bash
 git clone https://github.com/yungkei/geoplana.git
 cd geoplana
 npm install
 npm run build
 npm link        # 使 geoplana 命令全局可用
 ```
-
-数据存于 `~/.geoplana/geoplana.db`（环境变量 `GEOPLANA_HOME` 可覆盖）。
 
 ## 快速开始
 
@@ -95,6 +101,16 @@ shim 是双代同体的 —— 同一个文件在加载时自动适配 opencode 
 {
   "mcpServers": {
     "geoplana": { "command": "geoplana", "args": ["mcp"] }
+  }
+}
+```
+
+不做全局安装的话，直接跑已发布的包：
+
+```json
+{
+  "mcpServers": {
+    "geoplana": { "command": "npx", "args": ["-y", "@yungkei/geoplana", "mcp"] }
   }
 }
 ```

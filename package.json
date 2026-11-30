@@ -1,6 +1,7 @@
 {
   "name": "@yungkei/geoplana",
-  "version": "1.1.0",
+  "version": "1.1.1",
+  "mcpName": "io.github.yungkei/geoplana",
   "description": "Universal external memory for AI agents - survive context compaction, session ends, and model switches",
   "author": "yungkei",
   "keywords": [
@@ -39,7 +40,8 @@
   "bugs": "https://github.com/yungkei/geoplana/issues",
   "files": [
     "dist",
-    "README-zh.md"
+    "README-zh.md",
+    "server.json"
   ],
   "engines": {
     "node": ">=20"
@@ -54,7 +56,8 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "check:i18n": "node test/check-i18n.mjs",
-    "check:tarball": "node test/check-tarball.mjs"
+    "check:tarball": "node test/check-tarball.mjs",
+    "check:server-json": "node test/check-server-json.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

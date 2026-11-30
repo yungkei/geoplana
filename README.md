@@ -54,14 +54,20 @@ When a long coding session hits the context limit, agents compact history into a
 ## Install
 
 ```bash
+npm install -g @yungkei/geoplana
+```
+
+Data lives in `~/.geoplana/geoplana.db` (override with the `GEOPLANA_HOME` env var).
+
+Working on geoplana itself:
+
+```bash
 git clone https://github.com/yungkei/geoplana.git
 cd geoplana
 npm install
 npm run build
 npm link        # makes the geoplana command globally available
 ```
-
-Data lives in `~/.geoplana/geoplana.db` (override with the `GEOPLANA_HOME` env var).
 
 ## Quick start
 
@@ -95,6 +101,16 @@ The shim is dual-generation — one file adapts at load time to both the opencod
 {
   "mcpServers": {
     "geoplana": { "command": "geoplana", "args": ["mcp"] }
+  }
+}
+```
+
+Without a global install, run the published package directly:
+
+```json
+{
+  "mcpServers": {
+    "geoplana": { "command": "npx", "args": ["-y", "@yungkei/geoplana", "mcp"] }
   }
 }
 ```
