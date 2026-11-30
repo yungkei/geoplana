@@ -75,7 +75,7 @@ const cap = await call("memory_capture", {
   content: 'tool:bash {"command":"npm test"}',
   metadata: { tool: "bash", command: "npm test" },
 })
-check("capture extracts command memory", cap.extracted.length === 1)
+check("capture archives a tool event without mining it", cap.extracted.length === 0)
 
 const resolveErr = await client
   .callTool({

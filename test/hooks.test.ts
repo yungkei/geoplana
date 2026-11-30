@@ -82,10 +82,11 @@ describe("universal hook handler", () => {
     expect(result.json?.captured).toBe(4)
     const episodes = p.storage.listEpisodes({ sessionId: "s2" })
     expect(episodes).toHaveLength(4)
-    // structured extraction: files + commands become memories
+    // tool events are archived, not mined: the memory layer keeps only what
+    // the user said
     const memories = p.memories.list({ namespaces: ["session:s2"] })
-    expect(memories.some((m) => m.content.includes("build.ts"))).toBe(true)
-    expect(memories.some((m) => m.content.includes("npm run build"))).toBe(true)
+    expect(memories.some((m) => m.content.includes("build.ts"))).toBe(false)
+    expect(memories.some((m) => m.content.includes("npm run build"))).toBe(false)
   })
 
   it("pre-compact archives the transcript and returns the template", () => {

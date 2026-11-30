@@ -49,7 +49,7 @@ describe("scope routing", () => {
     expect(preference.namespace).toBe("project:D:/workspace/repo")
   })
 
-  it("keeps activity logs in the session scope", () => {
+  it("does not turn activity logs into memories", () => {
     const p = makeGeoplana()
     const result = p.capture.capture({
       namespace: "session:s1",
@@ -58,8 +58,11 @@ describe("scope routing", () => {
       content: 'tool:bash {"command":"npm run build"}',
       metadata: { projectDir: PROJECT, tool: "bash", command: "npm run build" },
     })!
-    const command = result.extracted.find((m) => m.tags.includes("auto:command"))!
-    expect(command.namespace).toBe("session:s1")
+    // the activity log stays in the session episode archive and never
+    // reaches the memory layer
+    expect(result.extracted).toHaveLength(0)
+    expect(p.memories.list({ namespaces: ["session:s1"] })).toHaveLength(0)
+    expect(p.storage.listEpisodes({ sessionId: "s1" })).toHaveLength(1)
   })
 
   it("stays in the session scope when the project is unknown", () => {
@@ -108,7 +111,21 @@ describe("error extraction", () => {
     expect(result.extracted.filter((m) => m.type === "error")).toHaveLength(0)
   })
 
-  it("keeps a real tool failure", () => {
+  it("keeps a real failure the user reported", () => {
+    const p = makeGeoplana()
+    const result = p.capture.capture({
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: "user: build failed with exit code 1",
+      metadata: { projectDir: PROJECT },
+    })!
+    const error = result.extracted.find((m) => m.type === "error")!
+    expect(error.content).toContain("failed with exit code 1")
+    expect(error.namespace).toBe("session:s1")
+  })
+
+  it("archives a tool failure without mining it", () => {
     const p = makeGeoplana()
     const result = p.capture.capture({
       namespace: "session:s1",
@@ -117,8 +134,8 @@ describe("error extraction", () => {
       content: 'tool:bash {"command":"npm run build"}',
       metadata: { projectDir: PROJECT, tool: "bash", error: "build failed with exit code 1" },
     })!
-    const error = result.extracted.find((m) => m.type === "error")!
-    expect(error.content).toContain("build failed")
-    expect(error.namespace).toBe("session:s1")
+    // the failure is the agent's own activity: it stays in the archive
+    expect(result.extracted).toHaveLength(0)
+    expect(p.storage.listEpisodes({ sessionId: "s1" })).toHaveLength(1)
   })
 })

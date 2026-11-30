@@ -36,8 +36,13 @@ export class SearchService {
   private run(input: SearchInput): SearchHit[] {
     const parsed = SearchInputSchema.parse(input)
     const hits: SearchHit[] = []
-    // same tokenization the storage side used, for match-coverage scoring
-    const { ftsTokens, shortTokens } = tokenizeQuery(parsed.query)
+    // the same tokenizer the storage side used, for match-coverage scoring
+    const original = tokenizeQuery(parsed.query)
+    const { coverageTokens } = original
+    // terms the trigram index cannot express, from the ORIGINAL query: a
+    // literal match on one of them is evidence, an expansion-only match is
+    // not
+    const literalTokens = [...original.shortTokens, ...original.bigramTokens]
     // candidate generation: widen the FTS query with concept synonyms and
     // intent-scoped terms, so paraphrased / cross-language queries reach the
     // pool at all. Coverage scoring below still uses the ORIGINAL tokens.
@@ -45,6 +50,10 @@ export class SearchService {
       this.options.expansion === false
         ? { text: parsed.query, added: [] as string[] }
         : expandQuery(parsed.query)
+    // the LIKE branch is matched against the EXPANDED text, so the evidence
+    // it produced has to be read from the expanded tokens
+    const expandedTokens = tokenizeQuery(expanded.text)
+    const likeTokens = [...expandedTokens.shortTokens, ...expandedTokens.bigramTokens]
     // tag filtering is post-hoc; over-fetch so it cannot under-fill
     const fetchLimit = parsed.tags ? parsed.limit * 4 : parsed.limit * 2
 
@@ -62,17 +71,25 @@ export class SearchService {
       const base = 1 / (60 + index + 1)
       // soft intent boost: matching types win ties and close gaps, nothing is filtered out
       const boosted = parsed.boostTypes?.includes(memory.type) ?? false
-      const coverage = matchCoverage(memory.content, ftsTokens)
+      const coverage = matchCoverage(memory.content, coverageTokens)
+      const likeMatched = countMatches(memory.content, likeTokens)
+      // a LIKE-only row (rank 0.0) matched a term the trigram index cannot
+      // express - a two-character Chinese word, for instance. Without a
+      // coverage floor it would enter the candidate pool and then lose
+      // every ranking round, because trigram coverage is 0 for it.
+      const factor = likeOnly(row.rank)
+        ? Math.max(coverage.factor, 0.25 + 0.75 * Math.min(1, likeMatched / 3))
+        : coverage.factor
       // documents that only match expanded terms rank below literal matches
       const expansionOnly =
         expanded.added.length > 0 &&
         coverage.matched === 0 &&
-        !matchesAny(memory.content, shortTokens)
+        countMatches(memory.content, literalTokens) === 0
       const score =
         base *
         (0.5 + memory.importance) *
         recencyFactor(memory.updatedAt) *
-        coverage.factor *
+        factor *
         (expansionOnly ? 0.5 : 1) *
         (boosted ? 1.5 : 1)
       hits.push({
@@ -94,16 +111,19 @@ export class SearchService {
         if (!episode) return
         // episodes rank below memories at equal relevance (raw layer)
         const base = 1 / (120 + index + 1)
-        const coverage = matchCoverage(episode.content, ftsTokens)
+        const coverage = matchCoverage(episode.content, coverageTokens)
+        const likeMatched = countMatches(episode.content, likeTokens)
+        const factor = likeOnly(row.rank)
+          ? Math.max(coverage.factor, 0.25 + 0.75 * Math.min(1, likeMatched / 3))
+          : coverage.factor
         const expansionOnly =
           expanded.added.length > 0 &&
           coverage.matched === 0 &&
-          !matchesAny(episode.content, shortTokens)
+          countMatches(episode.content, literalTokens) === 0
         hits.push({
           layer: "episode",
           id: episode.id,
-          score:
-            base * recencyFactor(episode.createdAt) * coverage.factor * (expansionOnly ? 0.5 : 1),
+          score: base * recencyFactor(episode.createdAt) * factor * (expansionOnly ? 0.5 : 1),
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
         })
@@ -152,22 +172,36 @@ function recencyFactor(timestamp: number): number {
  */
 function matchCoverage(
   content: string,
-  ftsTokens: string[],
+  tokens: string[],
 ): {
   factor: number
   matched: number
 } {
-  if (ftsTokens.length === 0) return { factor: 1, matched: 0 }
+  if (tokens.length === 0) return { factor: 1, matched: 0 }
   const lower = content.toLowerCase()
-  const matched = ftsTokens.filter((t) => lower.includes(t.toLowerCase())).length
-  return { factor: 0.25 + 0.75 * (matched / ftsTokens.length), matched }
+  const matched = tokens.filter((t) => lower.includes(t.toLowerCase())).length
+  return { factor: 0.25 + 0.75 * (matched / tokens.length), matched }
 }
 
-/** does the content contain any of the short (LIKE-matched) query terms? */
-function matchesAny(content: string, shortTokens: string[]): boolean {
-  if (shortTokens.length === 0) return false
+/** how many of these query terms does the content contain? */
+function countMatches(content: string, tokens: string[]): number {
+  if (tokens.length === 0) return 0
   const lower = content.toLowerCase()
-  return shortTokens.some((t) => lower.includes(t.toLowerCase()))
+  let n = 0
+  for (const t of tokens) {
+    if (lower.includes(t.toLowerCase())) n++
+  }
+  return n
+}
+
+/**
+ * Is this a LIKE-only match? The storage layer gives FTS matches their
+ * bm25 rank, which SQLite always reports as a negative number, and gives
+ * LIKE-only matches 0.0 - so a non-negative rank identifies the rows the
+ * trigram index could not express.
+ */
+function likeOnly(rank: number): boolean {
+  return rank >= 0
 }
 
 function makeSnippet(content: string, query: string, radius = 80): string {

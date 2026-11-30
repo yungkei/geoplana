@@ -60,7 +60,7 @@ const CONCEPT_GROUPS: string[][] = [
   ["review", "code review", "评审", "审查", "检查"],
   ["error handling", "错误处理", "异常处理"],
   ["cache", "caching", "缓存"],
-  ["deploy", "deployment", "release", "部署", "发布", "上线"],
+  ["deploy", "deployment", "release", "releases", "部署", "发布", "上线", "发版"],
   ["timeout", "timed out", "timing out", "超时"],
   ["sync", "synchronize", "synchronization", "同步"],
   ["warehouse", "仓库", "数据仓库", "数仓"],
@@ -88,7 +88,7 @@ const CONCEPT_GROUPS: string[][] = [
   ["switch", "migrate", "migrated", "migrating", "切换", "迁移"],
   ["chose", "choose", "chosen", "decision", "decided", "选择", "决定"],
   ["artifact", "产物", "制品"],
-  ["commit", "提交"],
+  ["commit", "commits", "commit message", "提交", "提交信息", "提交消息", "提交说明"],
   ["docker", "docker compose", "compose", "容器"],
   ["staging", "staging environment", "预发", "预发布"],
   ["region", "区域"],
@@ -110,6 +110,47 @@ const CONCEPT_GROUPS: string[][] = [
   ["unpublish", "deprecate", "下架", "下掉", "撤包"],
   ["workflow", "流程", "工作流"],
   ["repository", "repo", "仓库", "代码库"],
+  // The groups below exist because the concept table was missing exactly the
+  // vocabulary that bridges a Chinese query to an English memory. Measured
+  // on a real store: "密钥能不能直接写在配置文件里" produced a candidate
+  // pool of ZERO against the English rule "Never store secrets or tokens,
+  // usernames ...", and "写脚本的时候能不能直接用绝对路径" never reached
+  // the Chinese rule "不要明文存储密钥" - the trigram tokenizer cannot
+  // match a two-character word, so the 2-char forms below have to enter the
+  // query as LIKE terms.
+  [
+    "path",
+    "paths",
+    "路径",
+    "本地路径",
+    "绝对路径",
+    "文件路径",
+    "absolute path",
+    "local path",
+    "file path",
+    "directory",
+    "目录",
+  ],
+  ["username", "usernames", "user name", "用户名", "本机用户名", "账户名", "账号"],
+  ["temp", "temporary", "tmp", "临时", "临时文件", "temp file"],
+  ["secret", "secrets", "token", "api key", "apikey", "密钥", "秘密", "凭据", "password", "密码"],
+  ["branch", "branches", "分支"],
+  ["tag", "tags", "标签", "版本标签"],
+  ["memory", "memories", "记忆", "记忆库"],
+  ["session", "sessions", "会话"],
+  ["scope", "namespace", "作用域", "命名空间"],
+  ["embedding", "embeddings", "向量", "语义检索", "semantic search"],
+  ["benchmark", "bench", "基准", "基准测试", "回归测试", "regression"],
+  ["ci", "持续集成"],
+  ["changelog", "更新日志", "变更日志"],
+  ["npm", "镜像", "包管理"],
+  ["gitignore", "忽略文件"],
+  ["plugin", "plugins", "插件", "扩展"],
+  ["tab", "tabs", "标签页", "窗口"],
+  ["approval", "确认", "批准", "许可"],
+  ["idempotent", "幂等"],
+  ["checksum", "hash", "校验", "哈希"],
+  ["rollback", "回滚"],
 ]
 
 /**

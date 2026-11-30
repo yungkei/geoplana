@@ -96,11 +96,18 @@ import { tokenizeQuery } from "./query-terms.js"
  * ASCII terms are quoted phrases; CJK terms are expanded into sliding
  * 3-char grams joined with OR, because the trigram tokenizer matches
  * exact substrings (a long CJK sentence as one term would never match).
+ *
+ * The returned short/bigram terms are the ones the trigram index cannot
+ * express; they are matched through the supplementary LIKE branch.
  */
-function buildFtsQuery(query: string): { fts: string; shortTerms: string[] } {
-  const { ftsTokens, shortTokens } = tokenizeQuery(query)
+function buildFtsQuery(query: string): {
+  fts: string
+  shortTokens: string[]
+  bigramTokens: string[]
+} {
+  const { ftsTokens, shortTokens, bigramTokens } = tokenizeQuery(query)
   const fts = ftsTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ")
-  return { fts, shortTerms: shortTokens }
+  return { fts, shortTokens, bigramTokens }
 }
 
 function likeClauses(column: string, terms: string[]): { sql: string; params: string[] } {
@@ -312,52 +319,60 @@ export class SqliteStorage implements Storage {
   }
 
   searchMemories(query: string, filter: MemoryFilter): SearchRow[] {
-    const { fts, shortTerms } = buildFtsQuery(query)
+    const { fts, shortTokens, bigramTokens } = buildFtsQuery(query)
     const { sql: fsql, params: fparams } = memoryFilterSql(filter)
     const limit = filter.limit ?? 50
+    const likeTerms = [...shortTokens, ...bigramTokens]
 
     if (fts.length > 0) {
-      if (shortTerms.length > 0) {
-        // Short terms (e.g. 2-char CJK) cannot form trigram tokens. As a
-        // supplementary OR branch they still count as evidence; as a
-        // mandatory AND filter they vetoed FTS matches covering the real
-        // query tokens (query "citty ... 错误" lost the memory containing
-        // "citty" because it lacked the unrelated short term). FTS matches
-        // keep their bm25 rank; LIKE-only rows join at rank 0.0 (sorted
-        // last) and MIN(rank) dedupes by id keeping the better score.
-        const like = likeAnyClauses("m.content", shortTerms)
-        return this.db
-          .prepare(
-            `SELECT id, MIN(rank) AS rank FROM (
-               SELECT m.id AS id, bm25(memories_fts) AS rank
-               FROM memories_fts f JOIN memories m ON m.id = f.id
-               WHERE memories_fts MATCH ?${fsql}
-               UNION ALL
-               SELECT m.id AS id, 0.0 AS rank FROM memories m
-               WHERE 1=1${fsql} AND ${like.sql}
-             ) GROUP BY id ORDER BY rank LIMIT ?`,
-          )
-          .all(fts, ...fparams, ...fparams, ...like.params, limit) as Array<{
-          id: string
-          rank: number
-        }>
-      }
-      return this.db
+      const rows: SearchRow[] = []
+      const seen = new Set<string>()
+      const ftsRows = this.db
         .prepare(
           `SELECT m.id AS id, bm25(memories_fts) AS rank
            FROM memories_fts f JOIN memories m ON m.id = f.id
            WHERE memories_fts MATCH ?${fsql}
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, ...fparams, limit) as Array<{
-        id: string
-        rank: number
-      }>
+        .all(fts, ...fparams, limit) as SearchRow[]
+      for (const row of ftsRows) {
+        rows.push(row)
+        seen.add(row.id)
+      }
+
+      if (likeTerms.length > 0) {
+        // Supplementary LIKE branch: the terms the trigram index cannot
+        // express (a two-character Chinese word, other short terms).
+        //
+        // It gets its OWN budget instead of sharing the LIMIT with the FTS
+        // branch: sharing it let a broad FTS pool starve the only rows
+        // that can match a two-character word, which is exactly how the
+        // rule "不要明文存储密钥" stayed invisible to the query
+        // "写脚本的时候能不能直接用绝对路径".
+        //
+        // LIKE-only rows carry rank 0.0 (bm25 ranks are always negative),
+        // which is how the search layer tells them apart.
+        const likeLimit = Math.min(limit, Math.max(3, Math.ceil(limit / 4)))
+        const like = likeAnyClauses("m.content", likeTerms)
+        const likeRows = this.db
+          .prepare(
+            `SELECT m.id AS id, 0.0 AS rank FROM memories m
+             WHERE ${like.sql}${fsql}
+             ORDER BY m.importance DESC, m.updated_at DESC LIMIT ?`,
+          )
+          .all(...like.params, ...fparams, likeLimit) as SearchRow[]
+        for (const row of likeRows) {
+          if (seen.has(row.id)) continue
+          rows.push(row)
+          seen.add(row.id)
+        }
+      }
+      return rows
     }
 
-    if (shortTerms.length > 0) {
+    if (shortTokens.length > 0) {
       // all terms too short for trigram: plain LIKE fallback
-      const like = likeClauses("m.content", shortTerms)
+      const like = likeClauses("m.content", shortTokens)
       const rows = this.db
         .prepare(
           `SELECT m.id AS id, 0.0 AS rank FROM memories m
@@ -455,48 +470,52 @@ export class SqliteStorage implements Storage {
   }
 
   searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[] {
-    const { fts, shortTerms } = buildFtsQuery(query)
+    const { fts, shortTokens, bigramTokens } = buildFtsQuery(query)
     const limit = filter.limit ?? 50
     const ns =
       filter.namespaces && filter.namespaces.length > 0
         ? ` AND e.namespace IN (${filter.namespaces.map(() => "?").join(",")})`
         : ""
     const nsParams = filter.namespaces ?? []
+    const likeTerms = [...shortTokens, ...bigramTokens]
 
     if (fts.length > 0) {
-      if (shortTerms.length > 0) {
-        // same supplementary short-term branch as searchMemories
-        const like = likeAnyClauses("e.content", shortTerms)
-        return this.db
-          .prepare(
-            `SELECT id, MIN(rank) AS rank FROM (
-               SELECT e.id AS id, bm25(episodes_fts) AS rank
-               FROM episodes_fts f JOIN episodes e ON e.id = f.id
-               WHERE episodes_fts MATCH ?${ns}
-               UNION ALL
-               SELECT e.id AS id, 0.0 AS rank FROM episodes e
-               WHERE 1=1${ns} AND ${like.sql}
-             ) GROUP BY id ORDER BY rank LIMIT ?`,
-          )
-          .all(fts, ...nsParams, ...nsParams, ...like.params, limit) as Array<{
-          id: string
-          rank: number
-        }>
-      }
-      return this.db
+      const rows: SearchRow[] = []
+      const seen = new Set<string>()
+      const ftsRows = this.db
         .prepare(
           `SELECT e.id AS id, bm25(episodes_fts) AS rank
            FROM episodes_fts f JOIN episodes e ON e.id = f.id
            WHERE episodes_fts MATCH ?${ns}
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, ...nsParams, limit) as Array<{
-        id: string
-        rank: number
-      }>
+        .all(fts, ...nsParams, limit) as SearchRow[]
+      for (const row of ftsRows) {
+        rows.push(row)
+        seen.add(row.id)
+      }
+
+      if (likeTerms.length > 0) {
+        // same supplementary branch as searchMemories, with its own budget
+        const likeLimit = Math.min(limit, Math.max(3, Math.ceil(limit / 4)))
+        const like = likeAnyClauses("e.content", likeTerms)
+        const likeRows = this.db
+          .prepare(
+            `SELECT e.id AS id, 0.0 AS rank FROM episodes e
+             WHERE ${like.sql}${ns}
+             ORDER BY e.created_at DESC LIMIT ?`,
+          )
+          .all(...like.params, ...nsParams, likeLimit) as SearchRow[]
+        for (const row of likeRows) {
+          if (seen.has(row.id)) continue
+          rows.push(row)
+          seen.add(row.id)
+        }
+      }
+      return rows
     }
-    if (shortTerms.length > 0) {
-      const like = likeClauses("e.content", shortTerms)
+    if (shortTokens.length > 0) {
+      const like = likeClauses("e.content", shortTokens)
       return this.db
         .prepare(
           `SELECT e.id AS id, 0.0 AS rank FROM episodes e
@@ -564,6 +583,27 @@ export class SqliteStorage implements Storage {
          ORDER BY updated_at ASC LIMIT ?`,
       )
       .all(cutoffMs, limit) as MemoryRow[]
+    return rows.map(rowToMemory)
+  }
+
+  /**
+   * Memories mined from a tool_event episode: the agent's own activity log
+   * ("Command executed: ...", "Files changed: ...", tool failures). They
+   * duplicate the episode archive, so the GC evicts them even when they are
+   * recent and never accessed - their value never grows with time.
+   *
+   * The source episode decides, not the tag: a user message that reports an
+   * error carries the same "auto:error" tag and is a real lesson.
+   */
+  listActivityLogMemories(limit = 10000): Memory[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM memories m
+         JOIN episodes e ON e.id = m.source_episode_id
+         WHERE m.pinned = 0 AND e.kind = 'tool_event'
+         ORDER BY m.updated_at ASC LIMIT ?`,
+      )
+      .all(limit) as MemoryRow[]
     return rows.map(rowToMemory)
   }
 

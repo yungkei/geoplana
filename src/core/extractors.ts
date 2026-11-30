@@ -38,81 +38,33 @@ export function isUserVoice(episode: Episode): boolean {
   return !NON_USER_ROLES.has(role)
 }
 
+/**
+ * Decision triggers.
+ *
+ * The Chinese forms matter more than they look: the measured gap on a real
+ * store was that "必须使用 ESLint" and "统一用 uv" - the way people actually
+ * state a hard rule - matched nothing, because only 决定/改用/采用/选择/改为/
+ * 换成/不再用 were recognised. Longer forms come first so 必须使用 wins over
+ * 必须用.
+ */
 const DECISION_PATTERN =
-  /(?:决定|改用|采用|选择|改为|换成|不再?用|decided?|decide to|we'?ll use|switch(?:ed)? to|let's go with)[：:，,\s]?(?<what>[^\n。；;]{4,300})/gi
+  /(?:决定|改用|采用|选择|改为|换成|不再?用|必须使用|必须用|应该使用|应该用|统一使用|统一用|我们用|咱们用|沿用|decided?|decide to|we'?ll use|switch(?:ed)? to|let's go with)[：:，,\s]?(?<what>[^\n。；;]{4,300})/gi
 
 const ERROR_PATTERN = /(?<err>(?:error|failed|exception|错误|失败|报错)[^\n]{0,200})/gi
 
 /**
- * Normalize a shell command for dedupe: volatile tokens (paths, long ids,
- * bare numbers) collapse to `#`, so repeated runs of the same logical
- * command merge into one memory instead of flooding the store. The raw
- * command stays losslessly in the episode archive.
+ * Tool events are NOT mined into memories.
+ *
+ * The measured failure this fixes: on a real store, 239 of 320 memories
+ * came from tool_event episodes - "Command executed: Set-Location ..." and
+ * "Files changed (edit): ...". They are the agent's own activity log, they
+ * duplicate what the episode archive already keeps losslessly, and they
+ * drown the candidate pool: 73% of them were never read even once, and
+ * their presence pushed real memories out of the ranked results.
+ *
+ * The episode archive remains the right home for them - it is searchable
+ * through memory_search (includeEpisodes) and keeps the full record.
  */
-export function normalizeCommand(command: string): string {
-  return command
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .map((token) => {
-      if (/[/\\]/.test(token)) return "#" // path-like
-      if (/^[0-9a-f]{8,}$/i.test(token)) return "#" // hash/id-like
-      if (/^\d+(\.\d+)*$/.test(token)) return "#" // bare number / version
-      return token
-    })
-    .join(" ")
-}
-
-/** tool_event: files touched / commands run / failures, from metadata. */
-export const toolEventExtractor: Extractor = (episode) => {
-  if (episode.kind !== "tool_event") return []
-  const meta = episode.metadata as {
-    tool?: string
-    files?: string[]
-    command?: string
-    error?: string
-  }
-  const out: SaveMemoryInput[] = []
-  const base = {
-    namespace: episode.namespace,
-    sourceEpisodeId: episode.id,
-    metadata: { agent: episode.metadata.agent, sessionId: episode.sessionId },
-  }
-  if (meta.files && meta.files.length > 0) {
-    out.push({
-      ...base,
-      type: "fact",
-      content: `Files changed (${meta.tool ?? "edit"}): ${meta.files.join(", ")}`,
-      summary: `${meta.files.length} file(s) changed`,
-      tags: ["auto:files"],
-      importance: 0.4,
-    })
-  }
-  if (meta.command) {
-    out.push({
-      ...base,
-      type: "fact",
-      content: `Command executed: ${meta.command}`,
-      tags: ["auto:command"],
-      importance: 0.3,
-      metadata: {
-        ...base.metadata,
-        // volatile args collapse so reruns merge instead of duplicating
-        dedupeKey: normalizeCommand(meta.command),
-      },
-    })
-  }
-  if (meta.error) {
-    out.push({
-      ...base,
-      type: "error",
-      content: `${meta.tool ?? "tool"} failed: ${meta.error}`,
-      tags: ["auto:error"],
-      importance: 0.6,
-    })
-  }
-  return out
-}
 
 /** message: decision statements expressed in natural language. */
 export const decisionExtractor: Extractor = (episode) => {
@@ -143,14 +95,18 @@ export const decisionExtractor: Extractor = (episode) => {
 }
 
 /**
- * message/tool_event: errors worth remembering as lessons.
+ * message: errors worth remembering as lessons.
  *
  * Only single-line reports are kept. Prose that merely mentions the word
  * "error" - a code excerpt, a stack trace quoted in a message - matches the
  * pattern but says nothing worth remembering.
+ *
+ * Tool events are excluded on purpose: a failed command is the agent's own
+ * activity, not a lesson the user stated, and the episode archive keeps it
+ * losslessly.
  */
 export const errorExtractor: Extractor = (episode) => {
-  if (episode.kind === "compaction_snapshot") return []
+  if (episode.kind !== "message") return []
   if (!isUserVoice(episode)) return []
   const out: SaveMemoryInput[] = []
   ERROR_PATTERN.lastIndex = 0
@@ -172,7 +128,7 @@ export const errorExtractor: Extractor = (episode) => {
 
 /** message: preference/instruction statements worth obeying long-term. */
 const PREFERENCE_PATTERN =
-  /(?<rule>(?:请)?(?:始终|总是|一直保持|以后都要|不要(?:再)?|别|避免|必须|禁止|优先)[^\n。；;]{2,200}|(?:always|never|prefer(?:red)?|avoid|must not|do not|don'?t|keep using|stick to)\b[^\n.;]{2,200})/gi
+  /(?<rule>(?:请)?(?:始终|总是|一直保持|以后都要|不要(?:再)?|别|避免|必须|禁止|优先|不能|不可|不允许|务必|一律|统一使用)[^\n。；;]{2,200}|(?:always|never|prefer(?:red)?|avoid|must not|do not|don'?t|keep using|stick to)\b[^\n.;]{2,200})/gi
 
 export const preferenceExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
@@ -220,7 +176,6 @@ export const compactionExtractor: Extractor = (episode) => {
 }
 
 export const DEFAULT_EXTRACTORS: Extractor[] = [
-  toolEventExtractor,
   decisionExtractor,
   preferenceExtractor,
   errorExtractor,

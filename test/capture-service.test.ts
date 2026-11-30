@@ -43,17 +43,21 @@ describe("CaptureService", () => {
     expect(decisions[0]!.sourceEpisodeId).toBe(result.episode.id)
   })
 
-  it("extracts file changes and commands from tool events", () => {
+  it("archives tool events but does not mine them into memories", () => {
     const p = makeGeoplana()
     const result = p.capture.capture({
       namespace: "session:s1",
+      sessionId: "s1",
       kind: "tool_event",
       content: 'tool:edit {"filePath":"src/index.ts"}',
       metadata: { tool: "edit", files: ["src/index.ts"], command: "npm test" },
     })!
-    const types = result.extracted.map((m) => m.tags[0])
-    expect(types).toContain("auto:files")
-    expect(types).toContain("auto:command")
+    // the activity log stays in the episode archive, losslessly
+    expect(result.extracted).toHaveLength(0)
+    const episodes = p.storage.listEpisodes({ sessionId: "s1" })
+    expect(episodes.some((e) => e.content.includes("src/index.ts"))).toBe(true)
+    // and the memory layer stays clean: the tool event is not a memory
+    expect(p.memories.list({ namespaces: ["session:s1"] })).toHaveLength(0)
   })
 
   it("indexes compaction snapshots as context memories", () => {
@@ -117,7 +121,7 @@ describe("CaptureService", () => {
     expect(enPrefs[0]!.content).toContain("always run the full test gate")
   })
 
-  it("merges repeated runs of the same logical command (volatile args collapse)", () => {
+  it("keeps every run of a command in the episode archive, none in memory", () => {
     const p = makeGeoplana()
     const run = (command: string) =>
       p.capture.capture({
@@ -130,17 +134,11 @@ describe("CaptureService", () => {
     run('node "/sandbox/run-9f3a2c1b.mjs"')
     run('node "/sandbox/run-7d4e8f2a.mjs"')
     run("npm run build")
-    const commands = p.memories
-      .list({ namespaces: ["session:s1"] })
-      .filter((m) => m.tags.includes("auto:command"))
-    // two distinct logical commands, not three raw variants
-    expect(commands).toHaveLength(2)
-    const nodeRuns = commands.find((m) => m.content.includes("run-9f3a2c1b"))
-    expect(nodeRuns).toBeDefined()
-    // merged rerun bumps importance above the base 0.3
-    expect(nodeRuns!.importance).toBeGreaterThan(0.3)
-    // raw variants stay losslessly in the episode archive
+    // no memory is mined from an activity log
+    expect(p.memories.list({ namespaces: ["session:s1"] })).toHaveLength(0)
+    // the raw variants stay losslessly in the episode archive
     const episodes = p.storage.listEpisodes({ sessionId: "s1" })
+    expect(episodes.some((e) => e.content.includes("run-9f3a2c1b"))).toBe(true)
     expect(episodes.some((e) => e.content.includes("run-7d4e8f2a"))).toBe(true)
   })
 })

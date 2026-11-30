@@ -91,6 +91,14 @@ export interface Storage {
   listCompressedEpisodesOlderThan(cutoffMs: number, limit: number): Episode[]
   deleteEpisodes(ids: string[]): number
   listEvictableMemories(cutoffMs: number, limit?: number): Memory[]
+  /**
+   * Memories that mirror the agent's own activity log - they were mined
+   * from a tool_event episode ("Command executed: ...", "Files changed:
+   * ..."). They are not memories: the episode archive keeps the same
+   * information losslessly, and measured on a real store 73% of them were
+   * never read even once. The GC evicts them regardless of age and score.
+   */
+  listActivityLogMemories(limit?: number): Memory[]
 
   // -- maintenance & introspection -------------------------------------------
   sizeBytes(): number

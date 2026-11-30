@@ -43,10 +43,10 @@ When a long coding session hits the context limit, agents compact history into a
 ## Features
 
 - **Two-layer storage**: curated memories + lossless episode archive. SQLite + FTS5 with multilingual full-text search (CJK/Korean/Thai/Russian/Arabic/...), fully local, zero external dependencies
-- **Local query expansion**: paraphrased, cross-language and morphological queries still hit — a curated English/Chinese concept table plus intent-scoped terms widen the query before matching (no model, no network). Literal matches always rank above expansion-only ones
-- **Automatic capture**: decisions, file changes, commands and errors extracted with deterministic rules; `<private>` content never touches disk
+- **Local query expansion**: paraphrased, cross-language and morphological queries still hit — a curated English/Chinese concept table plus intent-scoped terms widen the query before matching (no model, no network). Two-character Chinese words match too, and literal matches always rank above expansion-only ones
+- **Automatic capture**: decisions, preferences and errors the user states are extracted with deterministic rules; tool activity stays in the lossless episode archive; `<private>` content never touches disk
 - **Compaction rescue**: full conversation snapshot archived before the agent compacts its context
-- **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction
+- **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction, and GC cleanup of activity-log memories
 - **Usage assurance**: `geoplana setup` writes a memory protocol into the agent's instructions file (AGENTS.md / CLAUDE.md) telling it when to search, when to save, and how to handle conflicts
 - **Conflict resolution**: `memory_save` returns similar existing memories as `conflicts` instead of silently overwriting; the agent asks the user, then calls `memory_resolve` (keep-new / keep-old / keep-both)
 - **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats`

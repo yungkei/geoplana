@@ -46,6 +46,11 @@ export interface GcReport {
   compressed: number
   coldExported: number
   evictedMemories: number
+  /**
+   * activity-log memories evicted in this run: they mirrored the agent's
+   * own tool events and duplicated the episode archive
+   */
+  activityLogsEvicted: number
   /** latency samples pruned (kept for the same hot window as episodes) */
   metricsPruned: number
   backupFile: string | null
@@ -123,6 +128,7 @@ export class RetentionService {
     let compressed = 0
     let coldExported = 0
     let evicted = 0
+    let activityLogsEvicted = 0
 
     const ensureBackup = (): string => {
       if (!backupFile) {
@@ -210,6 +216,26 @@ export class RetentionService {
       evicted = candidates.length
     }
 
+    // -- memories: activity logs are not memories -----------------------------
+    // A memory mined from a tool_event episode ("Command executed: ...",
+    // "Files changed: ...") mirrors the agent's own work. The episode
+    // archive keeps the same information losslessly, and measured on a
+    // real store 73% of these memories were never read even once - they
+    // only diluted the candidate pool.
+    //
+    // They are evicted regardless of age and score: their value never
+    // grows with time, so the forgetting curve does not apply. Pinned
+    // memories are never touched, and the backup export still runs.
+    const activityLogs = this.storage.listActivityLogMemories()
+    if (activityLogs.length > 0) {
+      backupRows("activity-log-memory", activityLogs)
+      if (!dryRun) {
+        for (const m of activityLogs) this.storage.deleteMemory(m.id)
+      }
+      evicted += activityLogs.length
+      activityLogsEvicted = activityLogs.length
+    }
+
     // -- tier 3: quota enforcement — export coldest warm episodes -------------
     if (r.maxStorageMb > 0 && !dryRun) {
       this.storage.vacuum()
@@ -237,6 +263,7 @@ export class RetentionService {
       compressed,
       coldExported,
       evictedMemories: evicted,
+      activityLogsEvicted,
       metricsPruned,
       backupFile: backupFile && existsSync(backupFile) ? backupFile : null,
       vacuumed: !dryRun && changed,
