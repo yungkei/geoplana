@@ -2,7 +2,8 @@ import { v7 as uuidv7 } from "uuid"
 import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
-import { expandQuery } from "./expansion.js"
+import { type ExpandedQuery, expandQuery } from "./expansion.js"
+import { namespaceKind } from "./scope.js"
 import { detectCooccurringConflicts } from "./similarity.js"
 import { contentHash, stripPrivate } from "./text.js"
 
@@ -36,7 +37,6 @@ export class SearchService {
       // the search found nothing - the signal that decides whether retrieval
       // needs work (expansion, embeddings, ...).
       this.storage.recordMetric("search:hits", hits.length)
-      this.logQuery(input, hits)
       return hits
     } finally {
       this.storage.recordMetric("search", Date.now() - start)
@@ -46,7 +46,10 @@ export class SearchService {
   /**
    * The evidence layer: every search becomes a query-log episode, so the
    * quality report can answer "how often do we find nothing" and "which
-   * branch earns its keep" from data instead of guesswork.
+   * branch earns its keep" from data instead of guesswork. The full search
+   * input and the expansion provenance are recorded too, because the
+   * replay-based tuning this evidence feeds has to reproduce the search
+   * exactly as it happened.
    *
    * Same privacy rule as the capture pipeline: <private> segments are
    * stripped, and a fully private query leaves no trace at all.
@@ -54,9 +57,12 @@ export class SearchService {
    * Identical queries are NOT deduped by content hash - a user asking the
    * same question twice is two evidence samples, not one.
    */
-  private logQuery(input: SearchInput, hits: SearchHit[]): void {
+  private logQuery(
+    parsed: ReturnType<typeof SearchInputSchema.parse>,
+    expanded: ExpandedQuery,
+    hits: SearchHit[],
+  ): void {
     if (this.options.queryLog === false) return
-    const parsed = SearchInputSchema.parse(input)
     const clean = stripPrivate(parsed.query.slice(0, 500))
     if (!clean) return
     const now = Date.now()
@@ -69,12 +75,26 @@ export class SearchService {
         content: clean,
         metadata: {
           namespaces: parsed.namespaces ?? null,
+          types: parsed.types ?? null,
+          tags: parsed.tags ?? null,
+          boostTypes: parsed.boostTypes ?? null,
           limit: parsed.limit,
+          includeEpisodes: parsed.includeEpisodes,
+          includeSuperseded: parsed.includeSuperseded,
+          // expansion provenance: which terms the concept table added.
+          // Without this, the evidence cannot tell a literal hit from an
+          // expansion-rescued one.
+          expansion: {
+            on: expanded.added.length > 0 || expanded.text !== parsed.query,
+            added: expanded.added.slice(0, 32),
+          },
           hitCount: hits.length,
           hits: hits.map((h, i) => ({
             id: h.id,
             layer: h.layer,
             branch: h.branch ?? "fts",
+            nsKind: h.nsKind ?? "other",
+            expansionOnly: h.expansionOnly ?? false,
             rank: i + 1,
           })),
         },
@@ -158,6 +178,8 @@ export class SearchService {
         snippet: makeSnippet(memory.content, parsed.query),
         memory,
         branch: likeOnly(row.rank) ? "like" : "fts",
+        nsKind: namespaceKind(memory.namespace),
+        expansionOnly,
       })
     })
 
@@ -189,6 +211,8 @@ export class SearchService {
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
           branch: likeOnly(row.rank) ? "like" : "fts",
+          nsKind: namespaceKind(episode.namespace),
+          expansionOnly,
         })
       })
     }
@@ -216,6 +240,8 @@ export class SearchService {
       const withIds = conflicts.get(hit.id)
       if (withIds) hit.possibleConflictWith = withIds
     }
+
+    this.logQuery(parsed, expanded, ranked)
 
     return ranked
   }

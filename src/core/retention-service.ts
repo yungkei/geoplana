@@ -5,7 +5,9 @@ import type { Config } from "../config.js"
 import type { Storage } from "../storage/storage.js"
 import type { Episode, Memory } from "../types.js"
 import { APP_VERSION } from "../version.js"
+import { COUNTER_EVENTS } from "./metrics.js"
 import { sharingBlock } from "./promotion.js"
+import { namespaceKind } from "./scope.js"
 
 const DAY_MS = 86_400_000
 
@@ -79,6 +81,14 @@ export interface QualityReport {
     likeTouched: number
     /** queries the LIKE branch saved single-handedly (all its hits) */
     likeRescued: number
+    /** queries where at least one hit matched only expansion-added terms */
+    expansionTouched: number
+    /** queries the concept-table expansion saved single-handedly */
+    expansionRescued: number
+    /** share of hits per namespace kind - never the raw (path-bearing) names */
+    scopeShare: { global: number; project: number; session: number; other: number }
+    /** share of rank-1 hits per namespace kind: who occupies the top slot */
+    top1ScopeShare: { global: number; project: number; session: number; other: number }
   }
   outcomes: {
     /** surfaced memories later used (explicit feedback or deliberate fetch) */
@@ -186,10 +196,14 @@ export class RetentionService {
     let zeroHits = 0
     let likeTouched = 0
     let likeRescued = 0
+    let expansionTouched = 0
+    let expansionRescued = 0
     let filtered = 0
     let unfiltered = 0
     let unfilteredZero = 0
     let totalHits = 0
+    const scopeShare = { global: 0, project: 0, session: 0, other: 0 }
+    const top1ScopeShare = { global: 0, project: 0, session: 0, other: 0 }
     for (const episode of episodes) {
       const hits = Array.isArray(episode.metadata.hits) ? episode.metadata.hits : []
       const hasNamespaces =
@@ -204,11 +218,28 @@ export class RetentionService {
         continue
       }
       totalHits += hits.length
-      const likeCount = hits.filter(
-        (h) => typeof h === "object" && h !== null && (h as { branch?: unknown }).branch === "like",
-      ).length
+      let likeCount = 0
+      let expansionOnlyCount = 0
+      for (const hit of hits) {
+        if (typeof hit !== "object" || hit === null) continue
+        const entry = hit as {
+          branch?: unknown
+          nsKind?: unknown
+          expansionOnly?: unknown
+          rank?: unknown
+        }
+        if (entry.branch === "like") likeCount++
+        if (entry.expansionOnly === true) expansionOnlyCount++
+        const kind = typeof entry.nsKind === "string" ? entry.nsKind : "other"
+        if (kind in scopeShare) {
+          scopeShare[kind as keyof typeof scopeShare]++
+          if (entry.rank === 1) top1ScopeShare[kind as keyof typeof top1ScopeShare]++
+        }
+      }
       if (likeCount > 0) likeTouched++
       if (likeCount === hits.length) likeRescued++
+      if (expansionOnlyCount > 0) expansionTouched++
+      if (expansionOnlyCount === hits.length) expansionRescued++
     }
 
     const counts = new Map<string, number>()
@@ -235,7 +266,7 @@ export class RetentionService {
     for (const memory of all) {
       const durable =
         memory.type === "decision" || memory.type === "preference" || memory.type === "instruction"
-      const kind = namespaceKindOf(memory.namespace)
+      const kind = namespaceKind(memory.namespace)
       if (durable && (kind === "global" || kind === "project")) valueAudit.d3++
       else if (locked.has(memory.id)) valueAudit.d2++
       else if (memory.accessCount > 0) valueAudit.d1++
@@ -255,6 +286,10 @@ export class RetentionService {
         unfilteredZeroRate: unfiltered > 0 ? round2(unfilteredZero / unfiltered) : 0,
         likeTouched,
         likeRescued,
+        expansionTouched,
+        expansionRescued,
+        scopeShare,
+        top1ScopeShare,
       },
       outcomes: {
         used: counts.get("recall:used") ?? 0,
@@ -414,7 +449,24 @@ export class RetentionService {
     flushBackup()
 
     // -- metrics retention: keep the same hot window as episodes --------------
-    const metricsPruned = dryRun ? 0 : this.storage.deleteMetricsOlderThan(now - r.hotDays * DAY_MS)
+    // Latency samples follow the hot window; counter events are the
+    // long-term evidence (zero-hit trend, extraction outcomes) and follow
+    // the cold window (coldDays = -1 keeps them forever).
+    const counterCutoff = r.coldDays >= 0 ? now - r.coldDays * DAY_MS : 0
+    const metricsPruned = dryRun
+      ? 0
+      : this.storage.deleteMetricsOlderThan(now - r.hotDays * DAY_MS, counterCutoff, [
+          ...COUNTER_EVENTS,
+        ])
+
+    // retention activity counters: the GC history itself is evidence
+    if (!dryRun) {
+      this.storage.recordMetric("gc:compressed", compressed)
+      this.storage.recordMetric("gc:coldExported", coldExported)
+      this.storage.recordMetric("gc:evicted", evicted)
+      this.storage.recordMetric("gc:activityLogs", activityLogsEvicted)
+      this.storage.recordMetric("gc:metricsPruned", metricsPruned)
+    }
 
     return {
       dryRun,
@@ -441,14 +493,6 @@ export function effectiveScore(m: Memory, now: number): number {
   const ageDays = Math.max(0, (now - m.updatedAt) / DAY_MS)
   const recency = 0.5 ** (ageDays / 90)
   return m.importance * recency * (0.5 + Math.log1p(m.accessCount))
-}
-
-/** classify a namespace into its kind without exposing the raw (path-bearing) name */
-function namespaceKindOf(namespace: string): string {
-  if (namespace === "global") return "global"
-  if (namespace.startsWith("project:")) return "project"
-  if (namespace.startsWith("session:")) return "session"
-  return "other"
 }
 
 function round2(n: number): number {

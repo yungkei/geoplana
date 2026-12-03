@@ -212,6 +212,148 @@ describe("unfiltered over-fetch", () => {
   })
 })
 
+describe("replay fidelity", () => {
+  it("records the full search input and the expansion provenance", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "instruction",
+      content: "always use strict mode in tests",
+      importance: 0.7,
+    })
+    p.search.search({
+      query: "should tests run in strict mode",
+      namespaces: ["global"],
+      types: ["instruction"],
+      boostTypes: ["instruction"],
+      limit: 3,
+      includeEpisodes: false,
+      sessionId: "s1",
+    })
+    const log = queryEpisodes(p)[0]!
+    expect(log.metadata.types).toEqual(["instruction"])
+    expect(log.metadata.boostTypes).toEqual(["instruction"])
+    expect(log.metadata.includeEpisodes).toBe(false)
+    expect(log.metadata.limit).toBe(3)
+    const expansion = log.metadata.expansion as { on: boolean; added: string[] }
+    expect(typeof expansion.on).toBe("boolean")
+    expect(Array.isArray(expansion.added)).toBe(true)
+    const hit = (log.metadata.hits as Array<{ nsKind: string; expansionOnly: boolean }>)[0]!
+    expect(hit.nsKind).toBe("global")
+    expect(typeof hit.expansionOnly).toBe("boolean")
+  })
+
+  // the measured real case: a Chinese query that only reaches the English
+  // memory through the concept table. Every original token is a Chinese
+  // bigram the memory cannot contain, so the hit is expansion-only.
+  it("marks expansion-rescued hits so the concept table is measurable", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "preference",
+      content: "Never store secrets in plain text config files",
+      importance: 0.8,
+    })
+    const hits = p.search.search({
+      query: "密钥能不能直接写在配置文件里",
+      limit: 3,
+      includeEpisodes: false,
+    })
+    expect(hits.length).toBe(1)
+    expect(hits[0]!.expansionOnly).toBe(true)
+
+    const report = p.retention.qualityReport(30)
+    expect(report.queryLog.expansionTouched).toBe(1)
+    expect(report.queryLog.expansionRescued).toBe(1)
+  })
+
+  it("counts the namespace-kind share of hits and of top ranks", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "instruction",
+      content: "always use strict mode in tests",
+      importance: 0.7,
+    })
+    p.memories.save({
+      namespace: "session:s1",
+      type: "context",
+      content: "installs happened yesterday in this session",
+      importance: 0.3,
+    })
+    p.search.search({ query: "installs", limit: 5, includeEpisodes: false })
+    const report = p.retention.qualityReport(30)
+    expect(report.queryLog.scopeShare.global).toBeGreaterThan(0)
+    expect(report.queryLog.scopeShare.session).toBeGreaterThan(0)
+    expect(report.queryLog.top1ScopeShare.global + report.queryLog.top1ScopeShare.session).toBe(1)
+  })
+})
+
+describe("pipeline precision counters", () => {
+  it("records merge, supersede and resolve counters", () => {
+    const p = makeGeoplana()
+    const first = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "a fact to be saved twice and then replaced",
+      importance: 0.5,
+    }).memory
+    // duplicate save -> merged
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "a fact to be saved twice and then replaced",
+      importance: 0.5,
+    })
+    expect(p.storage.metricsSince(Date.now() - 60_000, "save:merged").length).toBe(1)
+    // supersede -> churn counter
+    const newer = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "the replacement fact",
+      importance: 0.6,
+      supersedes: first.id,
+    }).memory
+    expect(p.storage.metricsSince(Date.now() - 60_000, "save:supersedes").length).toBe(1)
+    // resolve -> per-action precision counter
+    p.memories.resolve({ newId: newer.id, oldId: first.id, action: "keep-both" })
+    expect(p.storage.metricsSince(Date.now() - 60_000, "resolve:keep-both").length).toBe(1)
+  })
+
+  it("records the retention activity counters after a gc run", () => {
+    const p = makeGeoplana()
+    p.retention.gc()
+    const since = Date.now() - 60_000
+    for (const event of [
+      "gc:compressed",
+      "gc:coldExported",
+      "gc:evicted",
+      "gc:activityLogs",
+      "gc:metricsPruned",
+    ]) {
+      expect(p.storage.metricsSince(since, event).length).toBe(1)
+    }
+  })
+
+  it("prunes latency samples at the hot window but keeps counters to the cold window", () => {
+    const p = makeGeoplana()
+    p.storage.recordMetric("latency:test", 5)
+    p.storage.recordMetric("counter:test", 1)
+    // backdate both to 60 days ago
+    ;(p.storage as SqliteStorage).db
+      .prepare("UPDATE metrics SET created_at = ?")
+      .run(Date.now() - 60 * 86_400_000)
+    const pruned = p.storage.deleteMetricsOlderThan(
+      Date.now() - 30 * 86_400_000,
+      Date.now() - 300 * 86_400_000,
+      ["counter:test"],
+    )
+    expect(pruned).toBe(1)
+    expect(p.storage.metricsSince(0, "counter:test").length).toBe(1)
+    expect(p.storage.metricsSince(0, "latency:test").length).toBe(0)
+  })
+})
+
 describe("quality report", () => {
   it("computes zero hits, LIKE contribution and the noise audit from evidence", () => {
     const p = makeGeoplana()

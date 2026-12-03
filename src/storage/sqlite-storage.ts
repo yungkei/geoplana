@@ -771,7 +771,27 @@ export class SqliteStorage implements Storage {
     return rows
   }
 
-  deleteMetricsOlderThan(cutoffMs: number): number {
-    return this.db.prepare(`DELETE FROM metrics WHERE created_at < ?`).run(cutoffMs).changes
+  deleteMetricsOlderThan(
+    cutoffMs: number,
+    counterCutoffMs?: number,
+    counterEvents?: string[],
+  ): number {
+    // legacy call: one cutoff for everything
+    if (counterCutoffMs === undefined || !counterEvents || counterEvents.length === 0) {
+      return this.db.prepare(`DELETE FROM metrics WHERE created_at < ?`).run(cutoffMs).changes
+    }
+    const inList = `(${counterEvents.map(() => "?").join(",")})`
+    let deleted = 0
+    // latency samples follow the hot window
+    deleted += this.db
+      .prepare(`DELETE FROM metrics WHERE created_at < ? AND event NOT IN ${inList}`)
+      .run(cutoffMs, ...counterEvents).changes
+    // counters are the long-term evidence; 0 keeps them forever
+    if (counterCutoffMs > 0) {
+      deleted += this.db
+        .prepare(`DELETE FROM metrics WHERE created_at < ? AND event IN ${inList}`)
+        .run(counterCutoffMs, ...counterEvents).changes
+    }
+    return deleted
   }
 }

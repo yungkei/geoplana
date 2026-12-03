@@ -145,5 +145,15 @@ export interface Storage {
   recordMetric(event: string, durationMs: number): void
   /** samples since a timestamp, newest-first, optionally one event type */
   metricsSince(sinceMs: number, event?: string): MetricRow[]
-  deleteMetricsOlderThan(cutoffMs: number): number
+  /**
+   * Prune metric samples. Latency events die with the hot window; counter
+   * events are the long-term evidence (zero-hit trend, extraction
+   * outcomes), so they get their own cutoff. counterCutoffMs = 0 keeps
+   * counters forever.
+   */
+  deleteMetricsOlderThan(
+    cutoffMs: number,
+    counterCutoffMs?: number,
+    counterEvents?: string[],
+  ): number
 }

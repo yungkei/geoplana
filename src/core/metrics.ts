@@ -41,6 +41,20 @@ export const COUNTER_EVENTS = new Set([
   "promote:shared",
   /** promotion gate: a fragment stayed in the session scope */
   "promote:blocked",
+  /** an exact-duplicate save was merged into the existing memory */
+  "save:merged",
+  /** a save replaced an older memory (churn) */
+  "save:supersedes",
+  /** conflict resolutions per action - the conflict-detection precision */
+  "resolve:keep-new",
+  "resolve:keep-old",
+  "resolve:keep-both",
+  /** retention activity per GC run */
+  "gc:compressed",
+  "gc:coldExported",
+  "gc:evicted",
+  "gc:activityLogs",
+  "gc:metricsPruned",
 ])
 
 export function metricKind(event: string): MetricKind {

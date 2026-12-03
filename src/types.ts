@@ -158,6 +158,18 @@ export interface SearchHit {
    * whether the fallback earns its keep.
    */
   branch?: "fts" | "like"
+  /**
+   * the kind of namespace the hit lives in (never the raw path). The
+   * share of session-scoped hits at top ranks is the evidence for/against
+   * a scope weight in the ranking.
+   */
+  nsKind?: "global" | "project" | "session" | "other"
+  /**
+   * true when the hit matches only expansion-added terms: without query
+   * expansion this query would have found nothing. The share of these
+   * hits measures what the concept table rescues.
+   */
+  expansionOnly?: boolean
   /** ids of co-surfacing memories that look conflicting (read-time annotation) */
   possibleConflictWith?: string[]
 }

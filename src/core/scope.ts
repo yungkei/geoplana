@@ -20,6 +20,20 @@ import type { MemoryType } from "../types.js"
 export type Scope = "global" | "project" | "session"
 
 /**
+ * The kind of a namespace, without exposing the raw (path-bearing) name.
+ * A namespace kind is safe to log and to aggregate over: "other" covers
+ * hand-written namespaces that follow none of the routing rules.
+ */
+export type NamespaceKind = "global" | "project" | "session" | "other"
+
+export function namespaceKind(namespace: string): NamespaceKind {
+  if (namespace === "global") return "global"
+  if (namespace.startsWith("project:")) return "project"
+  if (namespace.startsWith("session:")) return "session"
+  return "other"
+}
+
+/**
  * Canonical form of a project directory: forward slashes, no trailing slash.
  *
  * The same project reaches geoplana with different separators depending on

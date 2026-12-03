@@ -49,6 +49,9 @@ export class MemoryService {
     if (dup && !dup.supersededBy) {
       this.storage.bumpImportance(dup.id, 0.05)
       this.storage.touchMemory(dup.id)
+      // merge counter: a rising rate means extraction keeps producing the
+      // same candidates (dedupe working), or a memory is being re-stated
+      this.storage.recordMetric("save:merged", 1)
       return {
         memory: this.storage.getMemory(dup.id)!,
         merged: true,
@@ -78,6 +81,8 @@ export class MemoryService {
     this.storage.insertMemory(memory)
     if (parsed.supersedes) {
       this.storage.supersede(parsed.supersedes, memory.id)
+      // churn counter: how often memories are replaced by newer ones
+      this.storage.recordMetric("save:supersedes", 1)
     }
     const conflicts = this.detectConflicts(memory)
     // outcome counter: how often a save collides with existing memories.
@@ -143,6 +148,11 @@ export class MemoryService {
         // both stay active; nothing to change
         break
     }
+    // resolution counter per action: keep-new means the conflict was real
+    // (a genuine replacement), keep-old means the new memory was redundant,
+    // keep-both means the conflict detection fired a false positive. The
+    // distribution is the precision measurement of conflict detection.
+    this.storage.recordMetric(`resolve:${parsed.action}`, 1)
     return { action: parsed.action, newId: parsed.newId, oldId: parsed.oldId }
   }
 
