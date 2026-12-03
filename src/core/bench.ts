@@ -77,8 +77,8 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
     storage.insertMemory(memory)
   }
 
-  const search = new SearchService(storage)
-  const plainSearch = new SearchService(storage, { expansion: false })
+  const search = new SearchService(storage, { queryLog: false })
+  const plainSearch = new SearchService(storage, { expansion: false, queryLog: false })
   const runCases = (
     cases: BenchCase[],
     useIntent: boolean,

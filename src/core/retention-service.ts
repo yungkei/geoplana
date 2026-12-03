@@ -58,6 +58,55 @@ export interface GcReport {
 }
 
 /**
+ * The recall quality report: computed from the query-log episodes and the
+ * outcome counters, so recall can be judged on evidence instead of
+ * anecdote. This is the measurement layer the later self-tuning replays.
+ */
+export interface QualityReport {
+  windowDays: number
+  queryLog: {
+    total: number
+    /** searches that surfaced nothing */
+    zeroHits: number
+    zeroRate: number
+    avgHits: number
+    /** searches with a namespace filter (the hook path) */
+    filtered: number
+    /** searches without one (manual memory_search) */
+    unfiltered: number
+    unfilteredZeroRate: number
+    /** queries where at least one hit came from the LIKE branch */
+    likeTouched: number
+    /** queries the LIKE branch saved single-handedly (all its hits) */
+    likeRescued: number
+  }
+  outcomes: {
+    /** surfaced memories later used (explicit feedback or deliberate fetch) */
+    used: number
+    /** the average rank used memories had in the search that surfaced them */
+    avgUsedRank: number
+    useful: number
+    useless: number
+  }
+  extraction: {
+    /** candidates each extractor produced over the window */
+    perExtractor: Record<string, number>
+    /** promotion gate: durable statements that reached a shared scope */
+    promoteShared: number
+    /** promotion gate: fragments kept in the session scope */
+    promoteBlocked: number
+  }
+  /**
+   * The memory value audit: d3 = durable and shared (steers a future
+   * agent), d2 = durable but stranded in a session scope (geoplana migrate
+   * moves these), d1 = read at least once (retrievable context), d0 = the
+   * rest (noise). Watching the d0 share is how you know the store stays
+   * clean.
+   */
+  valueAudit: { d0: number; d1: number; d2: number; d3: number }
+}
+
+/**
  * Retention lifecycle (design: three tiers):
  *
  *   hot   full text + FTS searchable      (< hotDays)
@@ -119,6 +168,113 @@ export class RetentionService {
     }
   }
 
+  /**
+   * Evidence-based recall quality: what the searches produced, which
+   * branch earned its keep, which extractor fires, and how much of the
+   * store is noise. Computed on demand from the query-log episodes and
+   * the outcome counters - the report is only as good as the evidence,
+   * which is why the query log is on by default.
+   */
+  qualityReport(days = 30): QualityReport {
+    const since = Date.now() - days * DAY_MS
+    const episodes = this.storage.listEpisodes({
+      kind: "query",
+      createdAfter: since,
+      limit: 10000,
+    })
+
+    let zeroHits = 0
+    let likeTouched = 0
+    let likeRescued = 0
+    let filtered = 0
+    let unfiltered = 0
+    let unfilteredZero = 0
+    let totalHits = 0
+    for (const episode of episodes) {
+      const hits = Array.isArray(episode.metadata.hits) ? episode.metadata.hits : []
+      const hasNamespaces =
+        Array.isArray(episode.metadata.namespaces) && episode.metadata.namespaces.length > 0
+      if (hasNamespaces) filtered++
+      else {
+        unfiltered++
+        if (hits.length === 0) unfilteredZero++
+      }
+      if (hits.length === 0) {
+        zeroHits++
+        continue
+      }
+      totalHits += hits.length
+      const likeCount = hits.filter(
+        (h) => typeof h === "object" && h !== null && (h as { branch?: unknown }).branch === "like",
+      ).length
+      if (likeCount > 0) likeTouched++
+      if (likeCount === hits.length) likeRescued++
+    }
+
+    const counts = new Map<string, number>()
+    const sums = new Map<string, number>()
+    for (const row of this.storage.metricsSince(since)) {
+      counts.set(row.event, (counts.get(row.event) ?? 0) + 1)
+      sums.set(row.event, (sums.get(row.event) ?? 0) + row.durationMs)
+    }
+    const perExtractor: Record<string, number> = {}
+    for (const [event, sum] of sums) {
+      if (event.startsWith("extract:")) {
+        perExtractor[event.slice("extract:".length)] = (perExtractor[event.slice(8)] ?? 0) + sum
+      }
+    }
+
+    const all = this.storage.listMemories({ limit: 10000 })
+    const locked = new Set(
+      this.storage
+        .listSessionDurableMemories()
+        .filter((m) => sharingBlock(this.storage, m) === null)
+        .map((m) => m.id),
+    )
+    const valueAudit = { d0: 0, d1: 0, d2: 0, d3: 0 }
+    for (const memory of all) {
+      const durable =
+        memory.type === "decision" || memory.type === "preference" || memory.type === "instruction"
+      const kind = namespaceKindOf(memory.namespace)
+      if (durable && (kind === "global" || kind === "project")) valueAudit.d3++
+      else if (locked.has(memory.id)) valueAudit.d2++
+      else if (memory.accessCount > 0) valueAudit.d1++
+      else valueAudit.d0++
+    }
+
+    const total = episodes.length
+    return {
+      windowDays: days,
+      queryLog: {
+        total,
+        zeroHits,
+        zeroRate: total > 0 ? round2(zeroHits / total) : 0,
+        avgHits: total > 0 ? round2(totalHits / total) : 0,
+        filtered,
+        unfiltered,
+        unfilteredZeroRate: unfiltered > 0 ? round2(unfilteredZero / unfiltered) : 0,
+        likeTouched,
+        likeRescued,
+      },
+      outcomes: {
+        used: counts.get("recall:used") ?? 0,
+        /** the rank used memories had in the search that surfaced them */
+        avgUsedRank:
+          (counts.get("recall:used") ?? 0) > 0
+            ? round2((sums.get("recall:used") ?? 0) / (counts.get("recall:used") ?? 1))
+            : 0,
+        useful: counts.get("feedback:useful") ?? 0,
+        useless: counts.get("feedback:useless") ?? 0,
+      },
+      extraction: {
+        perExtractor,
+        promoteShared: counts.get("promote:shared") ?? 0,
+        promoteBlocked: counts.get("promote:blocked") ?? 0,
+      },
+      valueAudit,
+    }
+  }
+
   gc(opts: { dryRun?: boolean } = {}): GcReport {
     const dryRun = opts.dryRun ?? false
     const r = this.config.retention
@@ -173,7 +329,11 @@ export class RetentionService {
     const hotCutoff = now - hotDays * DAY_MS
     const snapCutoff = now - r.snapshotHotDays * DAY_MS
     const toCompress: Episode[] = [
-      ...this.storage.listHotEpisodesOlderThan(hotCutoff, ["message", "tool_event", "note"], 5000),
+      ...this.storage.listHotEpisodesOlderThan(
+        hotCutoff,
+        ["message", "tool_event", "note", "query"],
+        5000,
+      ),
       ...this.storage.listHotEpisodesOlderThan(snapCutoff, ["compaction_snapshot"], 1000),
     ]
     if (!dryRun) {
@@ -281,4 +441,16 @@ export function effectiveScore(m: Memory, now: number): number {
   const ageDays = Math.max(0, (now - m.updatedAt) / DAY_MS)
   const recency = 0.5 ** (ageDays / 90)
   return m.importance * recency * (0.5 + Math.log1p(m.accessCount))
+}
+
+/** classify a namespace into its kind without exposing the raw (path-bearing) name */
+function namespaceKindOf(namespace: string): string {
+  if (namespace === "global") return "global"
+  if (namespace.startsWith("project:")) return "project"
+  if (namespace.startsWith("session:")) return "session"
+  return "other"
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
 }

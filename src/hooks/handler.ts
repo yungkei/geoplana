@@ -70,6 +70,9 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
         limit: recall.limit,
         includeEpisodes: false,
         boostTypes: recall.intent ? profile.boostTypes : undefined,
+        // the query log attributes this search to the session, so the
+        // outcome attribution can tell it apart from other sessions
+        sessionId: payload.sessionId,
       })
       // outcome metric: hits per recall — the zero-hit rate over time is the
       // real-world signal for/against semantic search investments

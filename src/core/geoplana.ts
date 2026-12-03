@@ -27,7 +27,10 @@ export class Geoplana {
     const cfg = ConfigSchema.parse(config ?? {})
     this.config = cfg
     this.memories = new MemoryService(storage)
-    this.search = new SearchService(storage, { expansion: cfg.recall.expansion })
+    this.search = new SearchService(storage, {
+      expansion: cfg.recall.expansion,
+      queryLog: cfg.metrics.queryLog,
+    })
     this.capture = new CaptureService(
       storage,
       this.memories,

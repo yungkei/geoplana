@@ -2,6 +2,8 @@ import { v7 as uuidv7 } from "uuid"
 import type { Storage } from "../storage/storage.js"
 import {
   type ConflictCandidate,
+  type FeedbackInput,
+  FeedbackInputSchema,
   type Memory,
   type MemoryType,
   type ResolveConflictInput,
@@ -12,6 +14,13 @@ import {
   UpdateMemoryInputSchema,
 } from "../types.js"
 import { contentHash } from "./text.js"
+
+/**
+ * How far back a query-log entry can credit a search with the use of a
+ * memory it surfaced. Feedback often arrives at the end of a session, so
+ * the window is generous; the strongest signal wins (first matching hit).
+ */
+const ATTRIBUTION_WINDOW_MS = 7 * 86_400_000
 
 export class MemoryService {
   constructor(private readonly storage: Storage) {}
@@ -141,7 +150,59 @@ export class MemoryService {
     const memory = this.storage.getMemory(id)
     if (!memory) return null
     this.storage.touchMemory(id)
+    // implicit outcome attribution: the agent deliberately fetched a memory
+    // that a recent search surfaced - that search produced something useful
+    this.attributeUse(id)
     return this.storage.getMemory(id)
+  }
+
+  /**
+   * Explicit outcome feedback on a memory that was used. The counters live
+   * in the memory metadata and are data for the quality report and later
+   * self-tuning - they deliberately do not move the ranking yet.
+   *
+   * Useful feedback also credits the search that surfaced the memory
+   * (recall:used), which is how the zero-hit measurement learns the
+   * difference between "no hits" and "hits, but none of them helped".
+   */
+  feedback(input: FeedbackInput): { memory: Memory; creditedRank: number | null } {
+    const parsed = FeedbackInputSchema.parse(input)
+    const memory = this.storage.getMemory(parsed.id)
+    if (!memory) throw new Error(`memory not found: ${parsed.id}`)
+    const key = parsed.useful ? "feedbackUseful" : "feedbackUseless"
+    const count = typeof memory.metadata[key] === "number" ? (memory.metadata[key] as number) : 0
+    const updated = this.storage.updateMemory(parsed.id, {
+      metadata: { ...memory.metadata, [key]: count + 1 },
+    })!
+    this.storage.recordMetric(parsed.useful ? "feedback:useful" : "feedback:useless", 1)
+    const creditedRank = parsed.useful ? this.attributeUse(parsed.id) : null
+    return { memory: updated, creditedRank }
+  }
+
+  /**
+   * Credit the most recent query-log entry that surfaced this memory. The
+   * metric value is the rank the memory had in that search, so the quality
+   * report can tell "found at rank 1" from "found, but buried".
+   */
+  private attributeUse(id: string): number | null {
+    const episodes = this.storage.listEpisodes({
+      kind: "query",
+      createdAfter: Date.now() - ATTRIBUTION_WINDOW_MS,
+      limit: 200,
+    })
+    for (const episode of episodes) {
+      const hits = episode.metadata.hits
+      if (!Array.isArray(hits)) continue
+      for (const hit of hits) {
+        if (typeof hit !== "object" || hit === null) continue
+        const record = hit as { id?: unknown; rank?: unknown }
+        if (record.id === id && typeof record.rank === "number") {
+          this.storage.recordMetric("recall:used", record.rank)
+          return record.rank
+        }
+      }
+    }
+    return null
   }
 
   update(id: string, patch: UpdateMemoryInput): Memory | null {

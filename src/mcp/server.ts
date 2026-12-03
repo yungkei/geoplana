@@ -6,6 +6,7 @@ import { projectNamespace } from "../core/scope.js"
 import {
   CaptureInputSchema,
   ContextInputSchema,
+  FeedbackInputSchema,
   ResolveConflictInputSchema,
   SaveMemoryInputSchema,
   SearchInputSchema,
@@ -137,6 +138,18 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
   )
 
   server.registerTool(
+    "memory_feedback",
+    {
+      description:
+        "Mark a memory as useful or useless after using it. Useful feedback " +
+        "also credits the search that surfaced the memory. The counters are " +
+        "the evidence the memory_stats quality report is computed from.",
+      inputSchema: FeedbackInputSchema.shape,
+    },
+    async (args) => json(geoplana.memories.feedback(args)),
+  )
+
+  server.registerTool(
     "memory_capture",
     {
       description:
@@ -162,8 +175,10 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     "memory_stats",
     {
       description:
-        "Storage usage and retention status. With perf=true, also returns " +
-        "latency percentiles (p50/p95/p99) per hook/search/capture event.",
+        "Storage usage, retention status, and the recall quality report " +
+        "(zero-hit rate, LIKE-branch contribution, extraction and feedback " +
+        "counters, noise audit). With perf=true, also returns latency " +
+        "percentiles (p50/p95/p99) per hook/search/capture event.",
       inputSchema: {
         perf: z.boolean().default(false),
         days: z.number().int().min(1).max(365).default(30),
@@ -172,6 +187,9 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     async ({ perf, days }) => {
       const stats = {
         ...geoplana.retention.stats(),
+        // evidence-based recall quality: zero hits, branch contribution,
+        // extraction outcomes, noise audit - computed from the query log
+        quality: geoplana.retention.qualityReport(days),
         // which build this server process actually runs, and which build the
         // host launched it for - a mismatch means the host is still serving
         // an older install (re-run `geoplana setup opencode` to refresh it)

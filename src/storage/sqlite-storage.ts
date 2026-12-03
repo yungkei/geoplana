@@ -440,6 +440,10 @@ export class SqliteStorage implements Storage {
       clauses.push(`kind = ?`)
       params.push(filter.kind)
     }
+    if (filter.createdAfter) {
+      clauses.push(`created_at >= ?`)
+      params.push(filter.createdAfter)
+    }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""
     const rows = this.db
       .prepare(`SELECT * FROM episodes ${where} ORDER BY created_at DESC LIMIT ?`)
@@ -469,7 +473,14 @@ export class SqliteStorage implements Storage {
     return [...map].map(([sessionId, projectDir]) => ({ sessionId, projectDir }))
   }
 
-  searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[] {
+  searchEpisodes(
+    query: string,
+    filter: {
+      namespaces?: string[]
+      limit?: number
+      excludeKinds?: EpisodeKind[]
+    },
+  ): SearchRow[] {
     const { fts, shortTokens, bigramTokens } = buildFtsQuery(query)
     const limit = filter.limit ?? 50
     const ns =
@@ -477,6 +488,12 @@ export class SqliteStorage implements Storage {
         ? ` AND e.namespace IN (${filter.namespaces.map(() => "?").join(",")})`
         : ""
     const nsParams = filter.namespaces ?? []
+    // excluded kinds (the query log is evidence, not content) never surface
+    const kinds =
+      filter.excludeKinds && filter.excludeKinds.length > 0
+        ? ` AND e.kind NOT IN (${filter.excludeKinds.map(() => "?").join(",")})`
+        : ""
+    const kindParams = filter.excludeKinds ?? []
     const likeTerms = [...shortTokens, ...bigramTokens]
 
     if (fts.length > 0) {
@@ -486,10 +503,10 @@ export class SqliteStorage implements Storage {
         .prepare(
           `SELECT e.id AS id, bm25(episodes_fts) AS rank
            FROM episodes_fts f JOIN episodes e ON e.id = f.id
-           WHERE episodes_fts MATCH ?${ns}
+           WHERE episodes_fts MATCH ?${ns}${kinds}
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, ...nsParams, limit) as SearchRow[]
+        .all(fts, ...nsParams, ...kindParams, limit) as SearchRow[]
       for (const row of ftsRows) {
         rows.push(row)
         seen.add(row.id)
@@ -502,10 +519,10 @@ export class SqliteStorage implements Storage {
         const likeRows = this.db
           .prepare(
             `SELECT e.id AS id, 0.0 AS rank FROM episodes e
-             WHERE ${like.sql}${ns}
+             WHERE ${like.sql}${ns}${kinds}
              ORDER BY e.created_at DESC LIMIT ?`,
           )
-          .all(...like.params, ...nsParams, likeLimit) as SearchRow[]
+          .all(...like.params, ...nsParams, ...kindParams, likeLimit) as SearchRow[]
         for (const row of likeRows) {
           if (seen.has(row.id)) continue
           rows.push(row)
@@ -519,9 +536,9 @@ export class SqliteStorage implements Storage {
       return this.db
         .prepare(
           `SELECT e.id AS id, 0.0 AS rank FROM episodes e
-           WHERE ${like.sql}${ns} ORDER BY e.created_at DESC LIMIT ?`,
+           WHERE ${like.sql}${ns}${kinds} ORDER BY e.created_at DESC LIMIT ?`,
         )
-        .all(...like.params, ...nsParams, limit) as Array<{
+        .all(...like.params, ...nsParams, ...kindParams, limit) as Array<{
         id: string
         rank: number
       }>

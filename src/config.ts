@@ -31,6 +31,17 @@ export const ConfigSchema = z.object({
       limit: z.number().int().min(1).max(20).default(3),
     })
     .default({ intent: true, expansion: true, limit: 3 }),
+  metrics: z
+    .object({
+      /**
+       * record every search as a query-log episode (truncated query,
+       * namespaces, surfaced hits with branch tags). This is the evidence
+       * the recall quality report is computed from - disabling it blinds
+       * the zero-hit measurement
+       */
+      queryLog: z.boolean().default(true),
+    })
+    .default({ queryLog: true }),
   retention: z
     .object({
       /** days an episode stays fully searchable (hot) before compression */

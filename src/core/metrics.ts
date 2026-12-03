@@ -24,6 +24,23 @@ export const COUNTER_EVENTS = new Set([
   "search:hits",
   /** conflicting memories reported per save */
   "save:conflicts",
+  /**
+   * a surfaced memory was used (explicit feedback or a deliberate fetch);
+   * the value is the rank it had in the search that surfaced it
+   */
+  "recall:used",
+  /** explicit per-memory feedback */
+  "feedback:useful",
+  "feedback:useless",
+  /** candidates each extractor produced per captured episode */
+  "extract:decisionExtractor",
+  "extract:preferenceExtractor",
+  "extract:errorExtractor",
+  "extract:compactionExtractor",
+  /** promotion gate: a durable statement reached a shared scope */
+  "promote:shared",
+  /** promotion gate: a fragment stayed in the session scope */
+  "promote:blocked",
 ])
 
 export function metricKind(event: string): MetricKind {

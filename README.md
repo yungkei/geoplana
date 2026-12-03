@@ -47,9 +47,10 @@ When a long coding session hits the context limit, agents compact history into a
 - **Automatic capture**: decisions, preferences and errors the user states are extracted with deterministic rules; tool activity stays in the lossless episode archive; `<private>` content never touches disk
 - **Compaction rescue**: full conversation snapshot archived before the agent compacts its context
 - **Lifecycle management**: hot/warm/cold retention tiers (gzip compression + archive export), storage quota, forgetting-curve eviction, and GC cleanup of activity-log memories
+- **Evidence-based recall quality**: every search is logged (query, namespaces, surfaced hits with branch tags), useful feedback credits the search that surfaced the memory, and `memory_stats` reports the zero-hit rate, LIKE-branch contribution, extraction outcomes and a noise audit (D0-D3)
 - **Usage assurance**: `geoplana setup` writes a memory protocol into the agent's instructions file (AGENTS.md / CLAUDE.md) telling it when to search, when to save, and how to handle conflicts
 - **Conflict resolution**: `memory_save` returns similar existing memories as `conflicts` instead of silently overwriting; the agent asks the user, then calls `memory_resolve` (keep-new / keep-old / keep-both)
-- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_stats`
+- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats`
 
 ## Install
 
@@ -211,6 +212,7 @@ geoplana migrate             # apply
 | `maxStorageMb`   | DB size quota; GC escalates when exceeded                                        |
 | `evictThreshold` | Forgetting-curve eviction threshold (pinned memories are never evicted)          |
 | `autoGc`         | Run GC automatically when the MCP server starts                                  |
+| `metrics.queryLog` | Log every search as evidence (query, namespaces, branch-tagged hits) for the recall quality report; `false` disables it |
 
 Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=1` (opencode per-turn recall), `GEOPLANA_DEBUG=1` (debug logs).
 

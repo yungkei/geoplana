@@ -13,6 +13,8 @@ export interface EpisodeFilter {
   namespaces?: string[]
   sessionId?: string
   kind?: EpisodeKind
+  /** only episodes created at or after this timestamp */
+  createdAfter?: number
   limit?: number
 }
 
@@ -77,7 +79,18 @@ export interface Storage {
   getEpisode(id: string): Episode | null
   findEpisodeByHash(contentHash: string): Episode | null
   listEpisodes(filter: EpisodeFilter): Episode[]
-  searchEpisodes(query: string, filter: { namespaces?: string[]; limit?: number }): SearchRow[]
+  searchEpisodes(
+    query: string,
+    filter: {
+      namespaces?: string[]
+      limit?: number
+      /**
+       * kinds kept out of the result - the query log is evidence for the
+       * quality report, not content, so it never shows up in archive search
+       */
+      excludeKinds?: EpisodeKind[]
+    },
+  ): SearchRow[]
   /**
    * Project attribution per session, derived from the projectDir recorded on
    * episodes. This is what makes a session's memories attributable to a

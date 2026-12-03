@@ -30,8 +30,8 @@ const call = async (tool, args) => {
 
 const tools = await client.listTools()
 check(
-  "10 tools registered",
-  tools.tools.length === 10 &&
+  "11 tools registered",
+  tools.tools.length === 11 &&
     tools.tools.every((t) => t.name.startsWith("memory_")),
 )
 
@@ -69,6 +69,9 @@ const hits = await call("memory_search", {
 })
 check("search finds seeded memory", hits.length === 1)
 
+const fb = await call("memory_feedback", { id: hits[0].id, useful: true })
+check("feedback credits the search that surfaced the memory", fb.creditedRank === 1)
+
 const cap = await call("memory_capture", {
   namespace: "session:s1",
   kind: "tool_event",
@@ -94,6 +97,11 @@ check(
 check(
   "stats reports the running build",
   typeof stats.build?.version === "string" && "stamp" in stats.build,
+)
+check(
+  "stats includes the recall quality report",
+  typeof stats.quality?.queryLog?.total === "number" &&
+    typeof stats.quality?.valueAudit?.d3 === "number",
 )
 
 await client.close()

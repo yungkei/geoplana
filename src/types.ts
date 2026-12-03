@@ -15,7 +15,13 @@ export const MEMORY_TYPES = [
 export const MemoryTypeSchema = z.enum(MEMORY_TYPES)
 export type MemoryType = z.infer<typeof MemoryTypeSchema>
 
-export const EPISODE_KINDS = ["message", "tool_event", "compaction_snapshot", "note"] as const
+export const EPISODE_KINDS = [
+  "message",
+  "tool_event",
+  "compaction_snapshot",
+  "note",
+  "query",
+] as const
 export const EpisodeKindSchema = z.enum(EPISODE_KINDS)
 export type EpisodeKind = z.infer<typeof EpisodeKindSchema>
 
@@ -96,8 +102,24 @@ export const SearchInputSchema = z.object({
   limit: z.number().int().min(1).max(100).default(10),
   includeEpisodes: z.boolean().default(true),
   includeSuperseded: z.boolean().default(false),
+  /**
+   * session the search runs in; recorded on the query-log episode so the
+   * outcome attribution can tell a repeat of the same query apart from a
+   * different session asking it
+   */
+  sessionId: z.string().optional(),
 })
 export type SearchInput = z.input<typeof SearchInputSchema>
+
+export const FeedbackInputSchema = z.object({
+  id: z.string().min(1).describe("the memory that was used"),
+  useful: z
+    .boolean()
+    .describe(
+      "true: the memory helped; false: it was noise. Useful feedback also credits the search that surfaced the memory.",
+    ),
+})
+export type FeedbackInput = z.input<typeof FeedbackInputSchema>
 
 export const CaptureInputSchema = z.object({
   namespace: z.string().min(1),
@@ -129,6 +151,13 @@ export interface SearchHit {
   snippet: string
   memory?: Memory
   episode?: Episode
+  /**
+   * which storage branch produced this candidate: "fts" = the trigram
+   * index, "like" = the supplementary LIKE branch (the only branch that
+   * can match a two-character word). The share of "like" hits tells
+   * whether the fallback earns its keep.
+   */
+  branch?: "fts" | "like"
   /** ids of co-surfacing memories that look conflicting (read-time annotation) */
   possibleConflictWith?: string[]
 }

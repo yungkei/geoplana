@@ -81,7 +81,12 @@ export class CaptureService {
     const extracted: Memory[] = []
     if (parsed.extract && clean.length <= this.maxExtractChars) {
       for (const extractor of this.extractors) {
-        for (const candidate of extractor(episode)) {
+        const candidates = extractor(episode)
+        // per-extractor outcome counter: the zero rate over time tells which
+        // extractor never fires (dead weight) and which one produces the
+        // memories that later prove useful
+        this.storage.recordMetric(`extract:${extractor.name}`, candidates.length)
+        for (const candidate of candidates) {
           extracted.push(this.memories.save(this.route(candidate, episode)).memory)
         }
       }
@@ -109,8 +114,15 @@ export class CaptureService {
     const projectDir = projectDirOf(episode.metadata)
     // without project context there is nowhere project-scoped to put it
     if (scope === "project" && !projectDir) return candidate
-    if (statementIssue(candidate.content)) return candidate
+    if (statementIssue(candidate.content)) {
+      // promotion-gate outcome: a fragment stays session-scoped because a
+      // shared scope is read by every later session
+      this.storage.recordMetric("promote:blocked", 1)
+      return candidate
+    }
     const namespace = scope === "global" ? "global" : projectNamespace(projectDir!)
+    // promotion-gate outcome: a durable statement reached a shared scope
+    this.storage.recordMetric("promote:shared", 1)
     return {
       ...candidate,
       namespace,

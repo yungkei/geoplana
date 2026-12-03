@@ -272,10 +272,11 @@ const stats = defineCommand({
   },
   run: async ({ args }) =>
     withGeoplana(async (p) => {
-      const base = p.retention.stats()
+      const days = args.days ? Number(args.days) : 30
+      // evidence-based recall quality, computed from the query log
+      const base = { ...p.retention.stats(), quality: p.retention.qualityReport(days) }
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
-      const days = args.days ? Number(args.days) : 30
       const since = Date.now() - days * 86_400_000
       const rows = p.storage.metricsSince(since)
       const wanted = args.event

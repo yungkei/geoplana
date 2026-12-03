@@ -1,12 +1,21 @@
+import { v7 as uuidv7 } from "uuid"
 import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
 import { expandQuery } from "./expansion.js"
 import { detectCooccurringConflicts } from "./similarity.js"
+import { contentHash, stripPrivate } from "./text.js"
 
 export interface SearchOptions {
   /** widen the FTS query with concept synonyms and intent-scoped terms */
   expansion?: boolean
+  /**
+   * record every search as a query-log episode (truncated query,
+   * namespaces, surfaced hits with branch tags). The quality report and
+   * the zero-hit measurement are computed from this evidence - only the
+   * bench turns it off.
+   */
+  queryLog?: boolean
 }
 
 /**
@@ -27,9 +36,55 @@ export class SearchService {
       // the search found nothing - the signal that decides whether retrieval
       // needs work (expansion, embeddings, ...).
       this.storage.recordMetric("search:hits", hits.length)
+      this.logQuery(input, hits)
       return hits
     } finally {
       this.storage.recordMetric("search", Date.now() - start)
+    }
+  }
+
+  /**
+   * The evidence layer: every search becomes a query-log episode, so the
+   * quality report can answer "how often do we find nothing" and "which
+   * branch earns its keep" from data instead of guesswork.
+   *
+   * Same privacy rule as the capture pipeline: <private> segments are
+   * stripped, and a fully private query leaves no trace at all.
+   *
+   * Identical queries are NOT deduped by content hash - a user asking the
+   * same question twice is two evidence samples, not one.
+   */
+  private logQuery(input: SearchInput, hits: SearchHit[]): void {
+    if (this.options.queryLog === false) return
+    const parsed = SearchInputSchema.parse(input)
+    const clean = stripPrivate(parsed.query.slice(0, 500))
+    if (!clean) return
+    const now = Date.now()
+    try {
+      this.storage.insertEpisode({
+        id: uuidv7(),
+        namespace: parsed.namespaces?.[0] ?? "global",
+        sessionId: parsed.sessionId ?? null,
+        kind: "query",
+        content: clean,
+        metadata: {
+          namespaces: parsed.namespaces ?? null,
+          limit: parsed.limit,
+          hitCount: hits.length,
+          hits: hits.map((h, i) => ({
+            id: h.id,
+            layer: h.layer,
+            branch: h.branch ?? "fts",
+            rank: i + 1,
+          })),
+        },
+        contentHash: contentHash(`${now}:${clean}`),
+        createdAt: now,
+        compressed: false,
+        digest: null,
+      })
+    } catch {
+      // the evidence layer must never break the search it observes
     }
   }
 
@@ -54,8 +109,12 @@ export class SearchService {
     // it produced has to be read from the expanded tokens
     const expandedTokens = tokenizeQuery(expanded.text)
     const likeTokens = [...expandedTokens.shortTokens, ...expandedTokens.bigramTokens]
-    // tag filtering is post-hoc; over-fetch so it cannot under-fill
-    const fetchLimit = parsed.tags ? parsed.limit * 4 : parsed.limit * 2
+    // tag filtering is post-hoc; over-fetch so it cannot under-fill.
+    // An unfiltered search faces the whole pool, so it over-fetches wider:
+    // measured on a real store, a broad FTS pool crowded the target out of
+    // a limit*2 window and the unfiltered recall collapsed from 8/8 to 5/8.
+    const mult = parsed.namespaces && parsed.namespaces.length > 0 ? 2 : 6
+    const fetchLimit = Math.min(parsed.limit * (parsed.tags ? Math.max(mult, 4) : mult), 600)
 
     const memRows = this.storage.searchMemories(expanded.text, {
       namespaces: parsed.namespaces,
@@ -98,6 +157,7 @@ export class SearchService {
         score,
         snippet: makeSnippet(memory.content, parsed.query),
         memory,
+        branch: likeOnly(row.rank) ? "like" : "fts",
       })
     })
 
@@ -105,6 +165,8 @@ export class SearchService {
       const epRows = this.storage.searchEpisodes(expanded.text, {
         namespaces: parsed.namespaces,
         limit: parsed.limit,
+        // the query log is evidence for the quality report, not content
+        excludeKinds: ["query"],
       })
       epRows.forEach((row, index) => {
         const episode = this.storage.getEpisode(row.id)
@@ -126,6 +188,7 @@ export class SearchService {
           score: base * recencyFactor(episode.createdAt) * factor * (expansionOnly ? 0.5 : 1),
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
+          branch: likeOnly(row.rank) ? "like" : "fts",
         })
       })
     }
