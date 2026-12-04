@@ -400,6 +400,39 @@ describe("quality report", () => {
     expect(report.valueAudit.d0).toBe(1)
   })
 
+  it("aggregates value per memory type: decisions read and rated useful", () => {
+    const p = makeGeoplana()
+    // a decision that gets read and then explicitly rated useful
+    const decision = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "ship the audit log in the next release before publishing",
+      importance: 0.8,
+    }).memory
+    p.memories.get(decision.id)
+    p.memories.feedback({ id: decision.id, useful: true })
+    // a fact that is only read
+    const fact = p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "the metrics endpoint listens on port 9090",
+      importance: 0.5,
+    }).memory
+    p.memories.get(fact.id)
+    // a preference nobody touched
+    p.memories.save({
+      namespace: "global",
+      type: "preference",
+      content: "prefer short commit messages",
+      importance: 0.4,
+    })
+
+    const byType = p.retention.qualityReport(30).outcomes.byType
+    expect(byType.decision).toEqual({ total: 1, accessed: 1, useful: 1, useless: 0 })
+    expect(byType.fact).toEqual({ total: 1, accessed: 1, useful: 0, useless: 0 })
+    expect(byType.preference).toEqual({ total: 1, accessed: 0, useful: 0, useless: 0 })
+  })
+
   it("reports extraction and promotion counters over the window", () => {
     const p = makeGeoplana()
     p.capture.capture({

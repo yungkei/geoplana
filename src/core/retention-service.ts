@@ -97,6 +97,13 @@ export interface QualityReport {
     avgUsedRank: number
     useful: number
     useless: number
+    /**
+     * per memory type: how many exist, how many were ever read, and the
+     * useful/useless feedback they accumulated. "decisions that were read
+     * and rated useful" is the value metric a counter alone cannot give -
+     * the counts live on each memory, so this is a report-time aggregate.
+     */
+    byType: Record<string, { total: number; accessed: number; useful: number; useless: number }>
   }
   extraction: {
     /** candidates each extractor produced over the window */
@@ -263,6 +270,10 @@ export class RetentionService {
         .map((m) => m.id),
     )
     const valueAudit = { d0: 0, d1: 0, d2: 0, d3: 0 }
+    const byType: Record<
+      string,
+      { total: number; accessed: number; useful: number; useless: number }
+    > = {}
     for (const memory of all) {
       const durable =
         memory.type === "decision" || memory.type === "preference" || memory.type === "instruction"
@@ -271,6 +282,16 @@ export class RetentionService {
       else if (locked.has(memory.id)) valueAudit.d2++
       else if (memory.accessCount > 0) valueAudit.d1++
       else valueAudit.d0++
+      let bucket = byType[memory.type]
+      if (!bucket) {
+        bucket = { total: 0, accessed: 0, useful: 0, useless: 0 }
+        byType[memory.type] = bucket
+      }
+      bucket.total++
+      if (memory.accessCount > 0) bucket.accessed++
+      const meta = memory.metadata as Record<string, unknown>
+      bucket.useful += typeof meta.feedbackUseful === "number" ? meta.feedbackUseful : 0
+      bucket.useless += typeof meta.feedbackUseless === "number" ? meta.feedbackUseless : 0
     }
 
     const total = episodes.length
@@ -300,6 +321,7 @@ export class RetentionService {
             : 0,
         useful: counts.get("feedback:useful") ?? 0,
         useless: counts.get("feedback:useless") ?? 0,
+        byType,
       },
       extraction: {
         perExtractor,
