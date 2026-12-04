@@ -89,6 +89,22 @@ export interface QualityReport {
     scopeShare: { global: number; project: number; session: number; other: number }
     /** share of rank-1 hits per namespace kind: who occupies the top slot */
     top1ScopeShare: { global: number; project: number; session: number; other: number }
+    /**
+     * queries whose hits were later fetched or rated useful - the
+     * per-query success rate, strictly better than the zero-hit rate:
+     * a query with hits that helped nobody still fails here.
+     */
+    usedQueries: number
+    /** usedQueries / total */
+    usedRate: number
+    /** queries whose hits were rated useless - found, but did not help */
+    uselessQueries: number
+    /**
+     * queries carrying any written-back outcome (used or useless). This is
+     * the label coverage the self-tuning exit gate counts: parameters are
+     * only promoted against queries whose outcome is known.
+     */
+    labeledQueries: number
   }
   outcomes: {
     /** surfaced memories later used (explicit feedback or deliberate fetch) */
@@ -209,6 +225,9 @@ export class RetentionService {
     let unfiltered = 0
     let unfilteredZero = 0
     let totalHits = 0
+    let usedQueries = 0
+    let uselessQueries = 0
+    let labeledQueries = 0
     const scopeShare = { global: 0, project: 0, session: 0, other: 0 }
     const top1ScopeShare = { global: 0, project: 0, session: 0, other: 0 }
     for (const episode of episodes) {
@@ -220,6 +239,18 @@ export class RetentionService {
         unfiltered++
         if (hits.length === 0) unfilteredZero++
       }
+      // per-query outcomes: flags written back by memory_get / feedback
+      let queryUsed = false
+      let queryUseless = false
+      for (const hit of hits) {
+        if (typeof hit !== "object" || hit === null) continue
+        const entry = hit as { used?: unknown; useful?: unknown; useless?: unknown }
+        if (entry.used === true || entry.useful === true) queryUsed = true
+        if (entry.useless === true) queryUseless = true
+      }
+      if (queryUsed) usedQueries++
+      if (queryUseless) uselessQueries++
+      if (queryUsed || queryUseless) labeledQueries++
       if (hits.length === 0) {
         zeroHits++
         continue
@@ -311,6 +342,10 @@ export class RetentionService {
         expansionRescued,
         scopeShare,
         top1ScopeShare,
+        usedQueries,
+        usedRate: total > 0 ? round2(usedQueries / total) : 0,
+        uselessQueries,
+        labeledQueries,
       },
       outcomes: {
         used: counts.get("recall:used") ?? 0,

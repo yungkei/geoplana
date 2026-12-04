@@ -20,6 +20,44 @@ export interface SearchOptions {
 }
 
 /**
+ * The tunable scoring parameters, as data instead of inline literals.
+ *
+ * Two reasons this exists:
+ * - every value is logged with the query (the `params` snapshot), so a
+ *   replay after retuning can tell which parameter set produced a
+ *   historical ranking. Without the snapshot, changing a constant would
+ *   silently invalidate every older log entry.
+ * - 1.2.0 self-tuning edits exactly these values; the optimizer needs
+ *   them addressable by name.
+ */
+export const SCORING_PARAMS = {
+  /** over-fetch multiplier when a namespace filter is present */
+  fetchMultFiltered: 2,
+  /** over-fetch multiplier for unfiltered searches (measured crowd-out) */
+  fetchMultUnfiltered: 6,
+  /** extra over-fetch floor when a tag filter will run post-hoc */
+  fetchMultTaggedFloor: 4,
+  /** hard cap on the candidate pool */
+  fetchCap: 600,
+  /** memory score = base * (importanceWeight + importance) * recency * ... */
+  importanceWeight: 0.5,
+  /** exponential decay half-life of the recency factor, in days */
+  recencyHalfLifeDays: 30,
+  /** RRF base divisor for the memory layer */
+  memoryBaseDivisor: 60,
+  /** RRF base divisor for the raw episode layer (ranks below memories) */
+  episodeBaseDivisor: 120,
+  /** documents matching only expansion-added terms rank below literal matches */
+  expansionOnlyPenalty: 0.5,
+  /** soft boost for intent-matching types (ties and close gaps only) */
+  intentBoost: 1.5,
+  /** LIKE-only coverage floor: base + slope * min(1, matched / matches) */
+  likeFloorBase: 0.25,
+  likeFloorSlope: 0.75,
+  likeFloorMatches: 3,
+} as const
+
+/**
  * Phase 1 retrieval: FTS5 (BM25) over both layers.
  * Phase 2 adds vector search + RRF fusion behind this same interface.
  */
@@ -81,6 +119,10 @@ export class SearchService {
           limit: parsed.limit,
           includeEpisodes: parsed.includeEpisodes,
           includeSuperseded: parsed.includeSuperseded,
+          // parameter snapshot: which scoring constants produced this
+          // ranking. A replay after retuning must be able to tell "the
+          // old parameters ranked it this way" from "the new ones would".
+          params: { ...SCORING_PARAMS, expansion: this.options.expansion !== false },
           // expansion provenance: which terms the concept table added.
           // Without this, the evidence cannot tell a literal hit from an
           // expansion-rescued one.
@@ -96,6 +138,10 @@ export class SearchService {
             nsKind: h.nsKind ?? "other",
             expansionOnly: h.expansionOnly ?? false,
             rank: i + 1,
+            // the score at ranking time: the rank margin (rank1 vs rank2)
+            // is how you tell a narrow win from a landslide, and a replay
+            // after a parameter change checks itself against these values
+            score: h.score,
           })),
         },
         contentHash: contentHash(`${now}:${clean}`),
@@ -133,8 +179,14 @@ export class SearchService {
     // An unfiltered search faces the whole pool, so it over-fetches wider:
     // measured on a real store, a broad FTS pool crowded the target out of
     // a limit*2 window and the unfiltered recall collapsed from 8/8 to 5/8.
-    const mult = parsed.namespaces && parsed.namespaces.length > 0 ? 2 : 6
-    const fetchLimit = Math.min(parsed.limit * (parsed.tags ? Math.max(mult, 4) : mult), 600)
+    const mult =
+      parsed.namespaces && parsed.namespaces.length > 0
+        ? SCORING_PARAMS.fetchMultFiltered
+        : SCORING_PARAMS.fetchMultUnfiltered
+    const fetchLimit = Math.min(
+      parsed.limit * (parsed.tags ? Math.max(mult, SCORING_PARAMS.fetchMultTaggedFloor) : mult),
+      SCORING_PARAMS.fetchCap,
+    )
 
     const memRows = this.storage.searchMemories(expanded.text, {
       namespaces: parsed.namespaces,
@@ -147,7 +199,7 @@ export class SearchService {
       if (!memory) return
       // reciprocal-rank base score, adjusted by importance, recency, and
       // how many query tokens the content actually covers
-      const base = 1 / (60 + index + 1)
+      const base = 1 / (SCORING_PARAMS.memoryBaseDivisor + index + 1)
       // soft intent boost: matching types win ties and close gaps, nothing is filtered out
       const boosted = parsed.boostTypes?.includes(memory.type) ?? false
       const coverage = matchCoverage(memory.content, coverageTokens)
@@ -157,7 +209,12 @@ export class SearchService {
       // coverage floor it would enter the candidate pool and then lose
       // every ranking round, because trigram coverage is 0 for it.
       const factor = likeOnly(row.rank)
-        ? Math.max(coverage.factor, 0.25 + 0.75 * Math.min(1, likeMatched / 3))
+        ? Math.max(
+            coverage.factor,
+            SCORING_PARAMS.likeFloorBase +
+              SCORING_PARAMS.likeFloorSlope *
+                Math.min(1, likeMatched / SCORING_PARAMS.likeFloorMatches),
+          )
         : coverage.factor
       // documents that only match expanded terms rank below literal matches
       const expansionOnly =
@@ -166,11 +223,11 @@ export class SearchService {
         countMatches(memory.content, literalTokens) === 0
       const score =
         base *
-        (0.5 + memory.importance) *
+        (SCORING_PARAMS.importanceWeight + memory.importance) *
         recencyFactor(memory.updatedAt) *
         factor *
-        (expansionOnly ? 0.5 : 1) *
-        (boosted ? 1.5 : 1)
+        (expansionOnly ? SCORING_PARAMS.expansionOnlyPenalty : 1) *
+        (boosted ? SCORING_PARAMS.intentBoost : 1)
       hits.push({
         layer: "memory",
         id: memory.id,
@@ -194,11 +251,16 @@ export class SearchService {
         const episode = this.storage.getEpisode(row.id)
         if (!episode) return
         // episodes rank below memories at equal relevance (raw layer)
-        const base = 1 / (120 + index + 1)
+        const base = 1 / (SCORING_PARAMS.episodeBaseDivisor + index + 1)
         const coverage = matchCoverage(episode.content, coverageTokens)
         const likeMatched = countMatches(episode.content, likeTokens)
         const factor = likeOnly(row.rank)
-          ? Math.max(coverage.factor, 0.25 + 0.75 * Math.min(1, likeMatched / 3))
+          ? Math.max(
+              coverage.factor,
+              SCORING_PARAMS.likeFloorBase +
+                SCORING_PARAMS.likeFloorSlope *
+                  Math.min(1, likeMatched / SCORING_PARAMS.likeFloorMatches),
+            )
           : coverage.factor
         const expansionOnly =
           expanded.added.length > 0 &&
@@ -207,7 +269,11 @@ export class SearchService {
         hits.push({
           layer: "episode",
           id: episode.id,
-          score: base * recencyFactor(episode.createdAt) * factor * (expansionOnly ? 0.5 : 1),
+          score:
+            base *
+            recencyFactor(episode.createdAt) *
+            factor *
+            (expansionOnly ? SCORING_PARAMS.expansionOnlyPenalty : 1),
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
           branch: likeOnly(row.rank) ? "like" : "fts",
@@ -247,10 +313,10 @@ export class SearchService {
   }
 }
 
-/** exponential decay with a 30-day half-life */
+/** exponential decay with a configurable half-life */
 function recencyFactor(timestamp: number): number {
   const ageDays = (Date.now() - timestamp) / 86_400_000
-  return 0.5 ** (ageDays / 30)
+  return 0.5 ** (ageDays / SCORING_PARAMS.recencyHalfLifeDays)
 }
 
 /**

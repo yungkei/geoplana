@@ -287,6 +287,88 @@ describe("replay fidelity", () => {
     expect(report.queryLog.scopeShare.session).toBeGreaterThan(0)
     expect(report.queryLog.top1ScopeShare.global + report.queryLog.top1ScopeShare.session).toBe(1)
   })
+
+  it("logs the hit score and the scoring parameter snapshot for replay", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "the metrics endpoint listens on port 9090",
+      importance: 0.6,
+    })
+    p.search.search({
+      query: "which port does the metrics endpoint use",
+      limit: 3,
+      includeEpisodes: false,
+    })
+    const log = queryEpisodes(p)[0]!
+    const hit = (log.metadata.hits as Array<{ score: unknown; rank: number }>)[0]!
+    // A: the score at ranking time - the rank margin is only visible with it
+    expect(typeof hit.score).toBe("number")
+    expect(hit.score).toBeGreaterThan(0)
+    // C: the parameter snapshot - a replay after retuning must know which
+    // constants produced this ranking
+    const params = log.metadata.params as Record<string, unknown>
+    expect(params.expansionOnlyPenalty).toBe(0.5)
+    expect(params.recencyHalfLifeDays).toBe(30)
+    expect(params.fetchCap).toBe(600)
+    expect(typeof params.expansion).toBe("boolean")
+  })
+
+  it("writes outcomes back onto the query hits that surfaced the memory", () => {
+    const p = makeGeoplana()
+    const memory = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "ship the audit log in the next release",
+      importance: 0.8,
+    }).memory
+    p.search.search({
+      query: "which release ships the audit log",
+      limit: 3,
+      includeEpisodes: false,
+    })
+    const logId = queryEpisodes(p)[0]!.id
+
+    // B: a deliberate fetch marks the hit used
+    p.memories.get(memory.id)
+    let hits = p.storage.getEpisode(logId)!.metadata.hits as Array<Record<string, unknown>>
+    expect(hits[0]!.used).toBe(true)
+
+    // useful feedback marks used + useful and credits the rank
+    const fb = p.memories.feedback({ id: memory.id, useful: true })
+    expect(fb.creditedRank).toBe(1)
+    hits = p.storage.getEpisode(logId)!.metadata.hits as Array<Record<string, unknown>>
+    expect(hits[0]!.useful).toBe(true)
+
+    const report = p.retention.qualityReport(30)
+    expect(report.queryLog.usedQueries).toBe(1)
+    expect(report.queryLog.usedRate).toBe(1)
+    expect(report.queryLog.labeledQueries).toBe(1)
+    expect(report.queryLog.uselessQueries).toBe(0)
+  })
+
+  it("marks useless feedback back onto the surfacing query", () => {
+    const p = makeGeoplana()
+    const memory = p.memories.save({
+      namespace: "global",
+      type: "context",
+      content: "transient detail about a one-off script run",
+      importance: 0.3,
+    }).memory
+    p.search.search({ query: "one-off script run detail", limit: 3, includeEpisodes: false })
+    const logId = queryEpisodes(p)[0]!.id
+
+    const fb = p.memories.feedback({ id: memory.id, useful: false })
+    expect(fb.creditedRank).toBeNull()
+
+    const hits = p.storage.getEpisode(logId)!.metadata.hits as Array<Record<string, unknown>>
+    expect(hits[0]!.useless).toBe(true)
+    const report = p.retention.qualityReport(30)
+    expect(report.queryLog.uselessQueries).toBe(1)
+    expect(report.queryLog.labeledQueries).toBe(1)
+    expect(report.queryLog.usedQueries).toBe(0)
+  })
 })
 
 describe("pipeline precision counters", () => {

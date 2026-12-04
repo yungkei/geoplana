@@ -425,6 +425,21 @@ export class SqliteStorage implements Storage {
     return row ? rowToEpisode(row) : null
   }
 
+  updateEpisodeMetadata(id: string, patch: Record<string, unknown>): void {
+    const row = this.db.prepare(`SELECT metadata FROM episodes WHERE id = ?`).get(id) as
+      | { metadata: string }
+      | undefined
+    if (!row) return
+    let current: Record<string, unknown>
+    try {
+      current = JSON.parse(row.metadata) as Record<string, unknown>
+    } catch {
+      current = {}
+    }
+    const merged = { ...current, ...patch }
+    this.db.prepare(`UPDATE episodes SET metadata = ? WHERE id = ?`).run(JSON.stringify(merged), id)
+  }
+
   listEpisodes(filter: EpisodeFilter): Episode[] {
     const clauses: string[] = []
     const params: unknown[] = []

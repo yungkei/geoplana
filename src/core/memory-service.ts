@@ -2,6 +2,7 @@ import { v7 as uuidv7 } from "uuid"
 import type { Storage } from "../storage/storage.js"
 import {
   type ConflictCandidate,
+  type Episode,
   type FeedbackInput,
   FeedbackInputSchema,
   type Memory,
@@ -174,6 +175,9 @@ export class MemoryService {
    * Useful feedback also credits the search that surfaced the memory
    * (recall:used), which is how the zero-hit measurement learns the
    * difference between "no hits" and "hits, but none of them helped".
+   * Either way the outcome is written back onto the query-log hit that
+   * surfaced it, so a query can be labeled used/useless - the per-query
+   * outcome the global counter cannot express.
    */
   feedback(input: FeedbackInput): { memory: Memory; creditedRank: number | null } {
     const parsed = FeedbackInputSchema.parse(input)
@@ -185,16 +189,32 @@ export class MemoryService {
       metadata: { ...memory.metadata, [key]: count + 1 },
     })!
     this.storage.recordMetric(parsed.useful ? "feedback:useful" : "feedback:useless", 1)
-    const creditedRank = parsed.useful ? this.attributeUse(parsed.id) : null
+    if (!parsed.useful) {
+      const surfaced = this.findSurfacedHit(parsed.id)
+      if (surfaced) this.markHit(surfaced, { useless: true })
+      return { memory: updated, creditedRank: null }
+    }
+    const creditedRank = this.attributeUse(parsed.id, { useful: true })
     return { memory: updated, creditedRank }
   }
 
   /**
    * Credit the most recent query-log entry that surfaced this memory. The
    * metric value is the rank the memory had in that search, so the quality
-   * report can tell "found at rank 1" from "found, but buried".
+   * report can tell "found at rank 1" from "found, but buried". The hit in
+   * the log is marked too (write-back), which is what makes per-query
+   * outcomes - and the labeled-outcome exit gate for self-tuning - countable.
    */
-  private attributeUse(id: string): number | null {
+  private attributeUse(id: string, extraFlags?: Record<string, unknown>): number | null {
+    const found = this.findSurfacedHit(id)
+    if (!found) return null
+    this.storage.recordMetric("recall:used", found.rank)
+    this.markHit(found, { used: true, ...extraFlags })
+    return found.rank
+  }
+
+  /** locate the newest query-log hit that surfaced this memory id */
+  private findSurfacedHit(id: string): { episode: Episode; index: number; rank: number } | null {
     const episodes = this.storage.listEpisodes({
       kind: "query",
       createdAfter: Date.now() - ATTRIBUTION_WINDOW_MS,
@@ -203,16 +223,36 @@ export class MemoryService {
     for (const episode of episodes) {
       const hits = episode.metadata.hits
       if (!Array.isArray(hits)) continue
-      for (const hit of hits) {
-        if (typeof hit !== "object" || hit === null) continue
-        const record = hit as { id?: unknown; rank?: unknown }
+      for (let i = 0; i < hits.length; i++) {
+        const record = hits[i] as { id?: unknown; rank?: unknown } | null
+        if (typeof record !== "object" || record === null) continue
         if (record.id === id && typeof record.rank === "number") {
-          this.storage.recordMetric("recall:used", record.rank)
-          return record.rank
+          return { episode, index: i, rank: record.rank }
         }
       }
     }
     return null
+  }
+
+  /**
+   * Write an outcome flag onto a surfaced hit. The evidence layer must
+   * never break the operation it observes, so a failed write-back is
+   * swallowed - the global counters above still recorded the outcome.
+   */
+  private markHit(
+    found: { episode: Episode; index: number },
+    flags: Record<string, unknown>,
+  ): void {
+    const hits = found.episode.metadata.hits
+    if (!Array.isArray(hits)) return
+    const next = hits.map((h, i) =>
+      i === found.index && typeof h === "object" && h !== null ? { ...h, ...flags } : h,
+    )
+    try {
+      this.storage.updateEpisodeMetadata(found.episode.id, { hits: next })
+    } catch {
+      // write-back is best-effort evidence, never a user-facing failure
+    }
   }
 
   update(id: string, patch: UpdateMemoryInput): Memory | null {

@@ -78,6 +78,14 @@ export interface Storage {
   insertEpisode(episode: Episode): void
   getEpisode(id: string): Episode | null
   findEpisodeByHash(contentHash: string): Episode | null
+  /**
+   * Shallow-merge a patch into an episode's metadata. This is the evidence
+   * write-back path: when a surfaced memory is later fetched or rated, the
+   * outcome is written onto the query-log hit that produced it, so the
+   * quality report can compute "queries that produced a used hit" instead
+   * of only global outcome counters.
+   */
+  updateEpisodeMetadata(id: string, patch: Record<string, unknown>): void
   listEpisodes(filter: EpisodeFilter): Episode[]
   searchEpisodes(
     query: string,

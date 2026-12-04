@@ -47,7 +47,7 @@
 - **自动捕获**：用户明确表达的决策、偏好与错误按确定性规则结构化提取；工具活动只留在无损原始归档里；`<private>` 内容永不落盘
 - **压缩抢救**：agent 上下文压缩前，完整对话快照自动归档
 - **生命周期管理**：热/温/冷三层留存（gzip 压缩 + 归档导出）、存储配额、遗忘曲线淘汰，以及 GC 清理活动日志记忆
-- **基于证据的召回质量**：每次搜索都会记录查询日志（查询、完整搜索输入、扩展 provenance、带分支与 scope 标签的命中），"有用"反馈会把功劳归因到找出它的那次搜索；`memory_stats` 输出零命中率、LIKE/扩展贡献、scope 命中占比、按类型的价值统计（被读过且评为有用的决策数）、抽取与冲突消解计数、GC 活动与噪音审计（D0-D3）
+- **基于证据的召回质量**：每次搜索都会记录查询日志（查询、完整搜索输入、评分参数快照、命中分数、扩展 provenance、带分支与 scope 标签的命中），结局会回写到找出它的那条查询命中上；`memory_stats` 输出零命中率、按查询的使用/无用率与标注覆盖率、LIKE/扩展贡献、scope 命中占比、按类型的价值统计（被读过且评为有用的决策数）、抽取与冲突消解计数、GC 活动与噪音审计（D0-D3）
 - **使用保障**：`geoplana setup` 向 agent 指令文件（AGENTS.md / CLAUDE.md）写入记忆协议，告诉它何时检索、何时保存、冲突如何处理
 - **冲突决策**：`memory_save` 发现相似记忆时返回 `conflicts` 而非静默覆盖；agent 向用户确认后调用 `memory_resolve`（keep-new / keep-old / keep-both）
 - **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats`
