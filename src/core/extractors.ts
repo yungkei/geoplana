@@ -155,7 +155,40 @@ export const preferenceExtractor: Extractor = (episode) => {
   return out
 }
 
-/** compaction_snapshot: index the snapshot as a context memory. */
+/**
+ * message: approval-flow decisions (write-path optimization, 2026-12-05).
+ *
+ * The measured gap: on a real store the decision extractor fired 182 times
+ * with zero yield, because real decisions in production are made by terse
+ * user confirmations ("好", "可以", "就这么办") answering an assistant
+ * proposal - no trigger words, no durable phrasing, invisible to the
+ * pattern extractors.
+ *
+ * The turn-end handler detects the pair (assistant proposal followed by a
+ * short user approval) and captures the proposal as an episode carrying
+ * metadata.approvedProposal. This extractor turns that confirmation into
+ * a decision memory: the user approved it, so it carries user authority
+ * even though the words are the assistant's.
+ */
+export const approvalExtractor: Extractor = (episode) => {
+  if (episode.kind !== "message") return []
+  const proposal = episode.metadata.approvedProposal
+  if (typeof proposal !== "string" || proposal.trim().length < 4) return []
+  return [
+    {
+      namespace: episode.namespace,
+      type: "decision",
+      content: cleanStatement(`user approved the proposal: ${proposal.trim()}`),
+      summary: proposal.trim().slice(0, 80),
+      tags: ["auto:approval"],
+      importance: 0.65,
+      sourceEpisodeId: episode.id,
+      metadata: { sessionId: episode.sessionId },
+    },
+  ]
+}
+
+/** message: compaction_snapshot: index the snapshot as a context memory. */
 export const compactionExtractor: Extractor = (episode) => {
   if (episode.kind !== "compaction_snapshot") return []
   const tokens = episode.metadata.tokens
@@ -179,5 +212,6 @@ export const DEFAULT_EXTRACTORS: Extractor[] = [
   decisionExtractor,
   preferenceExtractor,
   errorExtractor,
+  approvalExtractor,
   compactionExtractor,
 ]

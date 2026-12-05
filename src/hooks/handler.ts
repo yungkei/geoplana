@@ -87,8 +87,31 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
 
     case "turn-end": {
       let captured = 0
-      for (const m of payload.messages ?? []) {
+      const messages = payload.messages ?? []
+      // approval-flow pairing: a terse user confirmation ("好", "可以",
+      // "就这么办") carries no trigger words for the pattern extractors,
+      // but the assistant proposal it answers IS the decision. Pair them
+      // here so the approval extractor can mine the confirmed proposal.
+      const APPROVAL =
+        /^(好|好的|好吧|可以|行|就这么办|就这么做|同意|OK|ok|okay|yes|是的|对|嗯|确认|批准)[。.!！\s]*$/
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i]!
         if (!m.text?.trim()) continue
+        const isApproval = m.role === "user" && APPROVAL.test(m.text.trim())
+        // the proposal the user approved: the nearest preceding assistant
+        // message in this turn. Long proposals are truncated - the archive
+        // keeps the full message losslessly.
+        let approvedProposal: string | undefined
+        if (isApproval) {
+          for (let j = i - 1; j >= 0; j--) {
+            const prev = messages[j]!
+            if (prev.role === "assistant" && prev.text?.trim()) {
+              approvedProposal = prev.text.trim().slice(0, 300)
+              break
+            }
+            if (prev.role === "user") break // another user turn in between: no clear pairing
+          }
+        }
         p.capture.capture({
           namespace: sessionNs,
           sessionId: payload.sessionId,
@@ -96,7 +119,11 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           content: `${m.role ?? "unknown"}: ${m.text}`,
           // the role decides whether a sentence is the user's own statement
           // (durable) or the agent's narration (a work log)
-          metadata: { ...meta, role: m.role ?? "unknown" },
+          metadata: {
+            ...meta,
+            role: m.role ?? "unknown",
+            ...(approvedProposal ? { approvedProposal } : {}),
+          },
           extract: true,
         })
         captured++

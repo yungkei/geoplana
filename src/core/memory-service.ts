@@ -14,6 +14,7 @@ import {
   type UpdateMemoryInput,
   UpdateMemoryInputSchema,
 } from "../types.js"
+import { CONFLICT_OVERLAP, NEAR_DUP_OVERLAP, overlapCoefficient, shingles } from "./similarity.js"
 import { contentHash } from "./text.js"
 
 /**
@@ -94,8 +95,14 @@ export class MemoryService {
   }
 
   /**
-   * Find existing memories of the same namespace+type that look related.
-   * Candidates only — no automatic overwrite (user decides via resolve()).
+   * Find existing memories of the same namespace+type that look related,
+   * and classify them by overlap (docs: write-path optimization). The old
+   * behavior reported every FTS neighbor as a conflict - measured on the
+   * real store, every resolution of those reports was keep-both, i.e. a
+   * false positive. Now:
+   *  - overlap >= NEAR_DUP_OVERLAP: auto-supersede (restatement replaced)
+   *  - overlap >= CONFLICT_OVERLAP: genuine conflict candidate
+   *  - below: lexical neighbor only, not reported
    */
   private detectConflicts(memory: Memory): ConflictCandidate[] {
     const rows = this.storage.searchMemories(memory.content.slice(0, 200), {
@@ -103,11 +110,21 @@ export class MemoryService {
       types: [memory.type],
       limit: 5,
     })
+    const newShingles = shingles(memory.content)
     const out: ConflictCandidate[] = []
     for (const row of rows) {
       if (row.id === memory.id) continue
       const m = this.storage.getMemory(row.id)
       if (!m) continue
+      const overlap = overlapCoefficient(newShingles, shingles(m.content))
+      if (overlap >= NEAR_DUP_OVERLAP) {
+        // near-duplicate restatement: the new memory supersedes the old.
+        // The old row is kept (supersededBy) - self-correction, not deletion.
+        this.storage.supersede(m.id, memory.id)
+        this.storage.recordMetric("save:supersedes", 1)
+        continue
+      }
+      if (overlap < CONFLICT_OVERLAP) continue
       out.push({
         id: m.id,
         type: m.type,

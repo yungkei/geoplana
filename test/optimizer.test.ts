@@ -49,13 +49,13 @@ function seedLabeledEvidence() {
   const usefulMemory = p.memories.save({
     namespace: "global",
     type: "context",
-    content: "zebra apple",
+    content: "the zebra apple is ripe",
     importance: 0.9,
   }).memory
   const uselessMemory = p.memories.save({
     namespace: "global",
     type: "context",
-    content: "zebra apple banana",
+    content: "a zebra apple tastes sweet",
     importance: 0.5,
   }).memory
   // the search writes the query-log episode used by the optimizer
