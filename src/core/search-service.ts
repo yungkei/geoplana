@@ -93,6 +93,7 @@ export class SearchService {
     expanded: ExpandedQuery,
     hits: SearchHit[],
     params: Params,
+    candidates?: SearchHit[],
   ): void {
     if (this.options.queryLog === false) return
     const clean = stripPrivate(parsed.query.slice(0, 500))
@@ -137,6 +138,18 @@ export class SearchService {
             // is how you tell a narrow win from a landslide, and a replay
             // after a parameter change checks itself against these values
             score: h.score,
+          })),
+          // candidate-pool snapshot (top 20 by score, beyond the surfaced
+          // hits): rerank replay compares candidate scores against these,
+          // so a parameter change that moves a buried candidate into the
+          // surfaced set is measurable without re-running the search
+          candidates: (candidates ?? hits).slice(0, 20).map((c) => ({
+            id: c.id,
+            layer: c.layer,
+            score: c.score,
+            branch: c.branch ?? "fts",
+            nsKind: c.nsKind ?? "other",
+            expansionOnly: c.expansionOnly ?? false,
           })),
         },
         contentHash: contentHash(`${now}:${clean}`),
@@ -287,7 +300,8 @@ export class SearchService {
         )
       : hits
 
-    const ranked = filtered.sort((a, b) => b.score - a.score).slice(0, parsed.limit)
+    const sorted = filtered.sort((a, b) => b.score - a.score)
+    const ranked = sorted.slice(0, parsed.limit)
 
     // access assurance: only hits actually surfaced count as read, not the
     // whole candidate pool that was inspected during ranking. The optimizer's
@@ -307,7 +321,7 @@ export class SearchService {
       if (withIds) hit.possibleConflictWith = withIds
     }
 
-    this.logQuery(parsed, expanded, ranked, effective)
+    this.logQuery(parsed, expanded, ranked, effective, sorted)
 
     return ranked
   }
