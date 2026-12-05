@@ -267,6 +267,44 @@ describe("replay fidelity", () => {
     expect(report.queryLog.expansionRescued).toBe(1)
   })
 
+  it("logs the top-20 candidate pool so rerank replay is possible", () => {
+    const p = makeGeoplana()
+    // more candidates than the surfaced limit, so the pool exceeds the hits.
+    // Contents must genuinely differ - near-identical fixtures would be
+    // auto-superseded by the write path (overlap >= 0.85) before the search.
+    const topics = [
+      "install note: package manager choice",
+      "install guide: package manager selection",
+      "setup steps: package manager default",
+      "package manager benchmark results",
+      "why the package manager changed",
+      "package manager rollback procedure",
+      "package manager cache tuning",
+      "package manager lockfile policy",
+    ]
+    for (const content of topics) {
+      p.memories.save({ namespace: "global", type: "fact", content, importance: 0.5 })
+    }
+    p.search.search({ query: "package manager", limit: 3, includeEpisodes: false })
+    const log = queryEpisodes(p)[0]!
+    const hits = log.metadata.hits as unknown[]
+    const candidates = log.metadata.candidates as Array<{
+      id: string
+      score: number
+      rank?: number
+    }>
+    expect(hits.length).toBe(3)
+    // the pool snapshot is wider than the surfaced hits
+    expect(candidates.length).toBeGreaterThan(3)
+    expect(candidates.length).toBeLessThanOrEqual(20)
+    // every candidate carries a score, and the pool is score-ordered
+    for (const c of candidates) expect(typeof c.score).toBe("number")
+    const scores = candidates.map((c) => c.score)
+    expect([...scores].sort((a, b) => b - a)).toEqual(scores)
+    // candidates have no rank (they are the pre-limit pool, not the result)
+    expect(candidates[0]!.rank).toBeUndefined()
+  })
+
   it("counts the namespace-kind share of hits and of top ranks", () => {
     const p = makeGeoplana()
     p.memories.save({
