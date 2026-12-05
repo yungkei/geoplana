@@ -274,7 +274,11 @@ const stats = defineCommand({
     withGeoplana(async (p) => {
       const days = args.days ? Number(args.days) : 30
       // evidence-based recall quality, computed from the query log
-      const base = { ...p.retention.stats(), quality: p.retention.qualityReport(days) }
+      const base = {
+        ...p.retention.stats(),
+        quality: p.retention.qualityReport(days),
+        optimizer: p.optimizer.status(days),
+      }
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
       const since = Date.now() - days * 86_400_000
@@ -553,6 +557,40 @@ const importCmd = defineCommand({
     }),
 })
 
+const autotune = defineCommand({
+  meta: {
+    name: "autotune",
+    description:
+      "Self-tuning optimizer: replay labeled query evidence and promote better scoring params (docs/SELF-TUNING.md)",
+  },
+  args: {
+    dryRun: {
+      type: "boolean",
+      default: true,
+      alias: ["dry-run"],
+      description:
+        "evaluate candidates and print the report without writing (default true; pass --no-dry-run to apply)",
+    },
+    days: {
+      type: "string",
+      description: "evidence window in days (default 30)",
+    },
+    reset: {
+      type: "boolean",
+      default: false,
+      description: "restore all params to code defaults as a new auditable generation",
+    },
+  },
+  run: async ({ args }) =>
+    withGeoplana((p) => {
+      if (args.reset) {
+        return print({ reset: true, ...p.optimizer.reset() })
+      }
+      const days = args.days ? Number(args.days) : p.config.optimizer.windowDays
+      return print(p.optimizer.optimize(days, args.dryRun))
+    }),
+})
+
 const main = defineCommand({
   meta: {
     name: "geoplana",
@@ -580,6 +618,7 @@ const main = defineCommand({
     stats,
     gc,
     migrate,
+    autotune,
     doctor,
     hook,
     setup,

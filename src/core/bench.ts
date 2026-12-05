@@ -7,6 +7,7 @@ import {
   type BenchDataset,
 } from "./bench-dataset.js"
 import { classifyIntent } from "./intent.js"
+import type { Params } from "./params.js"
 import { SearchService } from "./search-service.js"
 import { contentHash } from "./text.js"
 
@@ -52,8 +53,16 @@ export interface BenchReport {
  * off), the shipped configuration (expansion on) and the intent-boosted
  * variant — so search changes can be evaluated for regressions before
  * release.
+ *
+ * paramsOverride runs the bench against a candidate parameter set without
+ * touching the params table: this is the optimizer's bench guard
+ * (docs/SELF-TUNING.md §4.3, gate 3).
  */
-export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET): BenchReport {
+export function runBench(
+  storage: Storage,
+  dataset: BenchDataset = BENCH_DATASET,
+  paramsOverride?: Partial<Params>,
+): BenchReport {
   const now = Date.now()
   for (const m of dataset.memories) {
     const memory: Memory = {
@@ -77,8 +86,12 @@ export function runBench(storage: Storage, dataset: BenchDataset = BENCH_DATASET
     storage.insertMemory(memory)
   }
 
-  const search = new SearchService(storage, { queryLog: false })
-  const plainSearch = new SearchService(storage, { expansion: false, queryLog: false })
+  const search = new SearchService(storage, { queryLog: false }, paramsOverride)
+  const plainSearch = new SearchService(
+    storage,
+    { expansion: false, queryLog: false },
+    paramsOverride,
+  )
   const runCases = (
     cases: BenchCase[],
     useIntent: boolean,

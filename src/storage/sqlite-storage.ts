@@ -136,6 +136,9 @@ import type {
   MemoryFilter,
   MetricRow,
   MigrationRecord,
+  ParamReportRow,
+  ParamRow,
+  ParamWrite,
   SearchRow,
   Storage,
   TableCounts,
@@ -784,6 +787,62 @@ export class SqliteStorage implements Storage {
             .all(sinceMs)
     ) as MetricRow[]
     return rows
+  }
+
+  // -- self-tuning params (docs/SELF-TUNING.md) ------------------------------
+
+  listParams(): ParamRow[] {
+    return this.db
+      .prepare(
+        `SELECT key, value, generation, updated_at AS updatedAt, updated_by AS updatedBy
+         FROM params ORDER BY key`,
+      )
+      .all() as ParamRow[]
+  }
+
+  setParams(entries: ParamWrite[]): void {
+    // generation is monotonic per write, not a timestamp - consecutive
+    // optimizer runs are ordered, and "flip back and forth" is detectable
+    const current = this.db
+      .prepare(`SELECT COALESCE(MAX(generation), 0) AS g FROM params`)
+      .get() as { g: number }
+    const generation = current.g + 1
+    const now = Date.now()
+    const stmt = this.db.prepare(
+      `INSERT OR REPLACE INTO params (key, value, generation, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    this.db.transaction(() => {
+      for (const entry of entries) {
+        stmt.run(entry.key, entry.value, generation, now, entry.updatedBy)
+      }
+    })()
+  }
+
+  insertParamReport(report: ParamReportRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO param_reports (id, created_at, generation, objective, promoted, bench)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        report.id,
+        report.createdAt,
+        report.generation,
+        report.objective,
+        report.promoted,
+        report.bench,
+      )
+  }
+
+  latestParamReport(): ParamReportRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, created_at AS createdAt, generation, objective, promoted, bench
+         FROM param_reports ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get() as ParamReportRow | undefined
+    return row ?? null
   }
 
   deleteMetricsOlderThan(

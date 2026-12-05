@@ -137,6 +137,8 @@ geoplana stats --perf     # 另附各事件的延迟分位数与结果计数器
 geoplana stats --perf --event search,hook:recall:hits   # 只看指定指标事件
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
 geoplana migrate [--dry-run]   # 把既有记忆重新归到共享 scope
+geoplana autotune         # 自迭代优化器：默认只出 dry-run 报告，--no-dry-run 才应用
+geoplana autotune --reset # 所有参数恢复默认（可审计，不删任何数据）
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server
 geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
@@ -190,6 +192,7 @@ geoplana migrate             # 执行
   "embedding": { "provider": "none" },
   "capture": { "maxExtractChars": 20000 },
   "recall": { "intent": true, "expansion": true, "limit": 3 },
+  "optimizer": { "enabled": false, "windowDays": 30 },
   "retention": {
     "hotDays": 30,
     "snapshotHotDays": 90,
@@ -207,6 +210,8 @@ geoplana migrate             # 执行
 | `recall.intent`   | 对召回提示做意图识别（关键词启发式，无 LLM），并对匹配的记忆类型做加权；`false` 关闭加权 |
 | `recall.expansion` | 用概念同义词与意图相关词扩展检索查询（本地，无模型）；`false` 关闭扩展                |
 | `recall.limit`    | 每次召回注入返回的记忆条数                                                            |
+| `optimizer.enabled` | MCP server 启动时自动跑自迭代优化器（默认关闭；`geoplana autotune` 可手动执行）       |
+| `optimizer.windowDays` | 优化器回放证据的窗口天数                                                       |
 | `hotDays`        | episodes 原文可检索的热窗口天数                       |
 | `coldDays`       | 压缩层保留天数，`-1` = 永久留存，`0` = 压缩后立即导出 |
 | `maxStorageMb`   | DB 体积配额，超限自动升级清理                         |
