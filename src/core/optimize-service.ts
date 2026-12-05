@@ -3,6 +3,7 @@ import type { Config } from "../config.js"
 import { createMemoryStorage } from "../storage/index.js"
 import type { Storage } from "../storage/storage.js"
 import { runBench } from "./bench.js"
+import { runBilingualBench } from "./bench-bilingual-run.js"
 import {
   candidatesFor,
   defaultParams,
@@ -184,26 +185,38 @@ export class OptimizeService {
     return { labeledPrecision, avgUsedRank, uselessDemotion, score }
   }
 
-  /** bench guard: candidate params must not regress the bench (gate 3) */
+  /**
+   * Bench guard (gate 3): candidate params must not regress the synthetic
+   * bench NOR the bilingual bench (docs/SELF-TUNING.md §9a - a promotion
+   * that regresses cross-language recall is a loss, not a win).
+   */
   private benchOk(params: Params): boolean {
-    const store = createMemoryStorage()
+    const candidateStore = createMemoryStorage()
+    const baselineStore = createMemoryStorage()
     try {
-      const candidate = runBench(store, undefined, params)
-      store.close()
-      const baselineStore = createMemoryStorage()
-      try {
-        const baseline = runBench(baselineStore, undefined, defaultParams())
-        for (const metric of ["recallAt1", "recallAt3", "mrr"] as const) {
-          if (candidate.intent[metric] < baseline.intent[metric] - BENCH_TOLERANCE) {
-            return false
-          }
+      const candidate = runBench(candidateStore, undefined, params)
+      const baseline = runBench(baselineStore, undefined, defaultParams())
+      for (const metric of ["recallAt1", "recallAt3", "mrr"] as const) {
+        if (candidate.intent[metric] < baseline.intent[metric] - BENCH_TOLERANCE) {
+          return false
         }
-        return true
-      } finally {
-        baselineStore.close()
       }
+      // bilingual guard: the Chinese-domain goal is measurable through
+      // cross-language and colloquial recall, so those are gated too
+      const candidateBi = runBilingualBench(candidateStore, undefined, params)
+      const baselineBi = runBilingualBench(baselineStore, undefined, defaultParams())
+      for (const kind of ["cross", "colloquial", "same", "paraphrase"] as const) {
+        if (
+          candidateBi.perVariant[kind].recallAt1 <
+          baselineBi.perVariant[kind].recallAt1 - BENCH_TOLERANCE
+        ) {
+          return false
+        }
+      }
+      return true
     } finally {
-      store.close()
+      candidateStore.close()
+      baselineStore.close()
     }
   }
 
