@@ -8,7 +8,9 @@ import type { MemoryType } from "../types.js"
 // are split roughly 50/50 Chinese/English, and every case carries four query
 // variants - same-language, cross-language, colloquial Chinese, paraphrase.
 //
-// Synthetic only: no personal data, no real paths, no competitor content.
+// Fully synthetic and fictional: every statement describes a generic
+// made-up project. Nothing here mirrors a real conversation, preference or
+// rule of the author - fixtures must never carry personal content.
 // Shipped in the package so the optimizer's bench guard (gate 3) can run it;
 // the head-to-head harness that drives competitor APIs lives in docs/ and is
 // local-only.
@@ -46,7 +48,7 @@ export interface BilingualDataset {
 
 export const BILINGUAL_DATASET: BilingualDataset = {
   memories: [
-    // -- Chinese memories --------------------------------------------------
+    // -- Chinese memories (fictional) --------------------------------------
     {
       id: "zh1",
       type: "decision",
@@ -55,13 +57,13 @@ export const BILINGUAL_DATASET: BilingualDataset = {
     },
     {
       id: "zh2",
-      type: "preference",
+      type: "instruction",
       lang: "zh",
       content: "灰度发布必须先观察一小时监控数据，确认无异常后再全量",
     },
     {
       id: "zh3",
-      type: "instruction",
+      type: "fact",
       lang: "zh",
       content: "开放接口的限流默认值是每分钟一百次请求",
     },
@@ -73,7 +75,7 @@ export const BILINGUAL_DATASET: BilingualDataset = {
     },
     {
       id: "zh5",
-      type: "preference",
+      type: "fact",
       lang: "zh",
       content: "报表服务使用的只读副本部署在亚太区域",
     },
@@ -83,22 +85,22 @@ export const BILINGUAL_DATASET: BilingualDataset = {
       lang: "zh",
       content: "密钥统一存放在密钥管理服务里，绝不写进代码仓库",
     },
-    // -- English memories --------------------------------------------------
+    // -- English memories (fictional) --------------------------------------
     {
       id: "en1",
-      type: "decision",
+      type: "fact",
       lang: "en",
       content: "Thumbnails are generated at three fixed widths on upload",
     },
     {
       id: "en2",
-      type: "preference",
+      type: "decision",
       lang: "en",
       content: "Webhook deliveries are retried with exponential backoff",
     },
     {
       id: "en3",
-      type: "instruction",
+      type: "fact",
       lang: "en",
       content: "The staging database resets every Sunday night",
     },
@@ -110,13 +112,13 @@ export const BILINGUAL_DATASET: BilingualDataset = {
     },
     {
       id: "en5",
-      type: "preference",
+      type: "instruction",
       lang: "en",
       content: "All outgoing email goes through the notification queue, never synchronously",
     },
     {
       id: "en6",
-      type: "decision",
+      type: "preference",
       lang: "en",
       content: "Feature flags default to off until someone enables them manually",
     },
@@ -125,7 +127,7 @@ export const BILINGUAL_DATASET: BilingualDataset = {
       id: "noise1",
       type: "context",
       lang: "en",
-      content: "Yesterday's CI run took 14 minutes on the release branch",
+      content: "Last Tuesday's pipeline run took fourteen minutes to finish",
     },
     {
       id: "noise2",
@@ -191,7 +193,7 @@ export const BILINGUAL_DATASET: BilingualDataset = {
       id: "c5",
       expect: "en1",
       variants: {
-        same: "should tests run in strict mode",
+        same: "how many thumbnail widths are generated",
         cross: "缩略图生成几种宽度",
         colloquial: "缩略图切几个尺寸",
         paraphrase: "are thumbnails resized on upload",

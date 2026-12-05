@@ -127,7 +127,11 @@ describe("params-as-data", () => {
         recencyHalfLifeDays: 60,
       },
     )
-    search.search({ query: "which port does the metrics endpoint use", limit: 3, includeEpisodes: false })
+    search.search({
+      query: "which port does the metrics endpoint use",
+      limit: 3,
+      includeEpisodes: false,
+    })
     const log = storage.listEpisodes({ kind: "query", limit: 1 })[0]!
     const params = log.metadata.params as Record<string, unknown>
     expect(params.recencyHalfLifeDays).toBe(60)

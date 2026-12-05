@@ -112,12 +112,12 @@ const CONCEPT_GROUPS: string[][] = [
   ["repository", "repo", "仓库", "代码库"],
   // The groups below exist because the concept table was missing exactly the
   // vocabulary that bridges a Chinese query to an English memory. Measured
-  // on a real store: "密钥能不能直接写在配置文件里" produced a candidate
-  // pool of ZERO against the English rule "Never store secrets or tokens,
-  // usernames ...", and "写脚本的时候能不能直接用绝对路径" never reached
-  // the Chinese rule "不要明文存储密钥" - the trigram tokenizer cannot
-  // match a two-character word, so the 2-char forms below have to enter the
-  // query as LIKE terms.
+  // on a real store: a Chinese question about whether secrets may live in
+  // config files produced a candidate pool of ZERO against the English rule
+  // that forbids it, and a Chinese question about absolute paths never
+  // reached the matching rule either - the trigram tokenizer cannot match a
+  // two-character word, so the 2-char forms below have to enter the query as
+  // LIKE terms.
   [
     "path",
     "paths",
