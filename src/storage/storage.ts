@@ -44,6 +44,32 @@ export interface MetricRow {
   createdAt: number
 }
 
+/** one row of the params table - a tunable scalar override */
+export interface ParamRow {
+  key: string
+  value: number
+  generation: number
+  updatedAt: number
+  updatedBy: string
+}
+
+/** one write of the params table - atomic per generation */
+export interface ParamWrite {
+  key: string
+  value: number
+  updatedBy: string
+}
+
+/** one optimizer report row */
+export interface ParamReportRow {
+  id: string
+  createdAt: number
+  generation: number
+  objective: string
+  promoted: string
+  bench: string
+}
+
 /**
  * Storage abstraction. Every core service depends only on this interface,
  * so the underlying engine (SQLite today) can later be swapped for a
@@ -153,6 +179,23 @@ export interface Storage {
   recordMetric(event: string, durationMs: number): void
   /** samples since a timestamp, newest-first, optionally one event type */
   metricsSince(sinceMs: number, event?: string): MetricRow[]
+
+  // -- self-tuning params (docs/SELF-TUNING.md) -------------------------------
+  /**
+   * All rows of the params table (key -> value/generation). Missing keys
+   * simply are not in the map; readers fall back to code defaults.
+   */
+  listParams(): ParamRow[]
+  /**
+   * Write params atomically as one generation (single transaction): the
+   * optimizer's promote and the user's reset both go through this, so a
+   * crash mid-write leaves the previous generation intact.
+   */
+  setParams(entries: ParamWrite[]): void
+  /** insert one optimizer report row */
+  insertParamReport(report: ParamReportRow): void
+  /** most recent optimizer report, null when none */
+  latestParamReport(): ParamReportRow | null
   /**
    * Prune metric samples. Latency events die with the hot window; counter
    * events are the long-term evidence (zero-hit trend, extraction

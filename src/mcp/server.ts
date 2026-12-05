@@ -190,6 +190,9 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         // evidence-based recall quality: zero hits, branch contribution,
         // extraction outcomes, noise audit - computed from the query log
         quality: geoplana.retention.qualityReport(days),
+        // self-tuning observability: evidence-gate progress, active
+        // non-default params, last optimizer report (docs/SELF-TUNING.md §7.6)
+        optimizer: geoplana.optimizer.status(days),
         // which build this server process actually runs, and which build the
         // host launched it for - a mismatch means the host is still serving
         // an older install (re-run `geoplana setup opencode` to refresh it)

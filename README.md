@@ -137,6 +137,8 @@ geoplana stats --perf     # plus per-event latency percentiles and outcome count
 geoplana stats --perf --event search,hook:recall:hits   # only these metric events
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana migrate [--dry-run]   # re-scope existing memories into the shared scope
+geoplana autotune         # self-tuning optimizer: dry-run report by default, --no-dry-run applies
+geoplana autotune --reset # restore all params to defaults (auditable, never a delete)
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio
 geoplana hook <event>     # universal hook handler (called by agent hooks)
@@ -190,6 +192,7 @@ geoplana migrate             # apply
   "embedding": { "provider": "none" },
   "capture": { "maxExtractChars": 20000 },
   "recall": { "intent": true, "expansion": true, "limit": 3 },
+  "optimizer": { "enabled": false, "windowDays": 30 },
   "retention": {
     "hotDays": 30,
     "snapshotHotDays": 90,
@@ -207,6 +210,8 @@ geoplana migrate             # apply
 | `recall.intent`   | Classify each recall prompt's intent (keyword heuristics, no LLM) and soft-boost matching memory types; `false` disables the boost |
 | `recall.expansion` | Widen search queries with concept synonyms and intent-scoped terms (local, no model); `false` disables it |
 | `recall.limit`    | Memories returned per recall injection                                                 |
+| `optimizer.enabled` | Run the self-tuning optimizer on MCP server start (off by default; `geoplana autotune` runs it manually) |
+| `optimizer.windowDays` | Evidence window in days the optimizer replays                             |
 | `hotDays`        | Days episodes stay fully searchable (hot tier)                                   |
 | `coldDays`       | Days compressed episodes are kept; `-1` = keep forever, `0` = export immediately |
 | `maxStorageMb`   | DB size quota; GC escalates when exceeded                                        |

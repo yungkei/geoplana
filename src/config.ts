@@ -42,6 +42,14 @@ export const ConfigSchema = z.object({
       queryLog: z.boolean().default(true),
     })
     .default({ queryLog: true }),
+  optimizer: z
+    .object({
+      /** run autotune on MCP server start (docs/SELF-TUNING.md §7.5) */
+      enabled: z.boolean().default(false),
+      /** evidence window in days for the optimizer */
+      windowDays: z.number().min(1).default(30),
+    })
+    .default({ enabled: false, windowDays: 30 }),
   retention: z
     .object({
       /** days an episode stays fully searchable (hot) before compression */

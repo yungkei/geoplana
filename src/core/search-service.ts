@@ -3,6 +3,7 @@ import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
 import { type ExpandedQuery, expandQuery } from "./expansion.js"
+import { defaultParams, type Params, resolveParams } from "./params.js"
 import { namespaceKind } from "./scope.js"
 import { detectCooccurringConflicts } from "./similarity.js"
 import { contentHash, stripPrivate } from "./text.js"
@@ -17,6 +18,12 @@ export interface SearchOptions {
    * bench turns it off.
    */
   queryLog?: boolean
+  /**
+   * bump access counters for surfaced hits (access assurance). The
+   * optimizer's replay turns this off: one autotune run replays hundreds
+   * of queries, and counting them as reads would inflate accessCount.
+   */
+  touch?: boolean
 }
 
 /**
@@ -29,33 +36,13 @@ export interface SearchOptions {
  *   silently invalidate every older log entry.
  * - 1.2.0 self-tuning edits exactly these values; the optimizer needs
  *   them addressable by name.
+ *
+ * These are the code DEFAULTS (docs/SELF-TUNING.md §3): the params table
+ * overrides them at read time, and a transient override (optimizer
+ * replay) wins over both. They are kept as a plain object for callers
+ * that only need the defaults.
  */
-export const SCORING_PARAMS = {
-  /** over-fetch multiplier when a namespace filter is present */
-  fetchMultFiltered: 2,
-  /** over-fetch multiplier for unfiltered searches (measured crowd-out) */
-  fetchMultUnfiltered: 6,
-  /** extra over-fetch floor when a tag filter will run post-hoc */
-  fetchMultTaggedFloor: 4,
-  /** hard cap on the candidate pool */
-  fetchCap: 600,
-  /** memory score = base * (importanceWeight + importance) * recency * ... */
-  importanceWeight: 0.5,
-  /** exponential decay half-life of the recency factor, in days */
-  recencyHalfLifeDays: 30,
-  /** RRF base divisor for the memory layer */
-  memoryBaseDivisor: 60,
-  /** RRF base divisor for the raw episode layer (ranks below memories) */
-  episodeBaseDivisor: 120,
-  /** documents matching only expansion-added terms rank below literal matches */
-  expansionOnlyPenalty: 0.5,
-  /** soft boost for intent-matching types (ties and close gaps only) */
-  intentBoost: 1.5,
-  /** LIKE-only coverage floor: base + slope * min(1, matched / matches) */
-  likeFloorBase: 0.25,
-  likeFloorSlope: 0.75,
-  likeFloorMatches: 3,
-} as const
+export const SCORING_PARAMS: Params = defaultParams()
 
 /**
  * Phase 1 retrieval: FTS5 (BM25) over both layers.
@@ -65,6 +52,12 @@ export class SearchService {
   constructor(
     private readonly storage: Storage,
     private readonly options: SearchOptions = {},
+    /**
+     * Transient parameter override for the optimizer's replay runs and
+     * tests: wins over the params table, never persisted (docs/SELF-TUNING.md
+     * §3). Production callers simply omit it.
+     */
+    private readonly paramsOverride?: Partial<Params>,
   ) {}
 
   search(input: SearchInput): SearchHit[] {
@@ -99,6 +92,7 @@ export class SearchService {
     parsed: ReturnType<typeof SearchInputSchema.parse>,
     expanded: ExpandedQuery,
     hits: SearchHit[],
+    params: Params,
   ): void {
     if (this.options.queryLog === false) return
     const clean = stripPrivate(parsed.query.slice(0, 500))
@@ -119,10 +113,11 @@ export class SearchService {
           limit: parsed.limit,
           includeEpisodes: parsed.includeEpisodes,
           includeSuperseded: parsed.includeSuperseded,
-          // parameter snapshot: which scoring constants produced this
-          // ranking. A replay after retuning must be able to tell "the
-          // old parameters ranked it this way" from "the new ones would".
-          params: { ...SCORING_PARAMS, expansion: this.options.expansion !== false },
+          // parameter snapshot: which effective scoring values produced
+          // this ranking (defaults overridden by the params table). A
+          // replay after retuning must be able to tell "the old
+          // parameters ranked it this way" from "the new ones would".
+          params: { ...params, expansion: this.options.expansion !== false },
           // expansion provenance: which terms the concept table added.
           // Without this, the evidence cannot tell a literal hit from an
           // expansion-rescued one.
@@ -156,6 +151,10 @@ export class SearchService {
 
   private run(input: SearchInput): SearchHit[] {
     const parsed = SearchInputSchema.parse(input)
+    // effective params for this search: code defaults overridden by the
+    // params table, overridden by the transient replay override (never
+    // persisted). The snapshot in the query log records these values.
+    const effective = resolveParams(this.storage, this.paramsOverride).params
     const hits: SearchHit[] = []
     // the same tokenizer the storage side used, for match-coverage scoring
     const original = tokenizeQuery(parsed.query)
@@ -181,11 +180,11 @@ export class SearchService {
     // a limit*2 window and the unfiltered recall collapsed from 8/8 to 5/8.
     const mult =
       parsed.namespaces && parsed.namespaces.length > 0
-        ? SCORING_PARAMS.fetchMultFiltered
-        : SCORING_PARAMS.fetchMultUnfiltered
+        ? effective.fetchMultFiltered
+        : effective.fetchMultUnfiltered
     const fetchLimit = Math.min(
-      parsed.limit * (parsed.tags ? Math.max(mult, SCORING_PARAMS.fetchMultTaggedFloor) : mult),
-      SCORING_PARAMS.fetchCap,
+      parsed.limit * (parsed.tags ? Math.max(mult, effective.fetchMultTaggedFloor) : mult),
+      effective.fetchCap,
     )
 
     const memRows = this.storage.searchMemories(expanded.text, {
@@ -199,7 +198,7 @@ export class SearchService {
       if (!memory) return
       // reciprocal-rank base score, adjusted by importance, recency, and
       // how many query tokens the content actually covers
-      const base = 1 / (SCORING_PARAMS.memoryBaseDivisor + index + 1)
+      const base = 1 / (effective.memoryBaseDivisor + index + 1)
       // soft intent boost: matching types win ties and close gaps, nothing is filtered out
       const boosted = parsed.boostTypes?.includes(memory.type) ?? false
       const coverage = matchCoverage(memory.content, coverageTokens)
@@ -211,9 +210,8 @@ export class SearchService {
       const factor = likeOnly(row.rank)
         ? Math.max(
             coverage.factor,
-            SCORING_PARAMS.likeFloorBase +
-              SCORING_PARAMS.likeFloorSlope *
-                Math.min(1, likeMatched / SCORING_PARAMS.likeFloorMatches),
+            effective.likeFloorBase +
+              effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
           )
         : coverage.factor
       // documents that only match expanded terms rank below literal matches
@@ -223,11 +221,11 @@ export class SearchService {
         countMatches(memory.content, literalTokens) === 0
       const score =
         base *
-        (SCORING_PARAMS.importanceWeight + memory.importance) *
-        recencyFactor(memory.updatedAt) *
+        (effective.importanceWeight + memory.importance) *
+        recencyFactor(memory.updatedAt, effective.recencyHalfLifeDays) *
         factor *
-        (expansionOnly ? SCORING_PARAMS.expansionOnlyPenalty : 1) *
-        (boosted ? SCORING_PARAMS.intentBoost : 1)
+        (expansionOnly ? effective.expansionOnlyPenalty : 1) *
+        (boosted ? effective.intentBoost : 1)
       hits.push({
         layer: "memory",
         id: memory.id,
@@ -251,15 +249,14 @@ export class SearchService {
         const episode = this.storage.getEpisode(row.id)
         if (!episode) return
         // episodes rank below memories at equal relevance (raw layer)
-        const base = 1 / (SCORING_PARAMS.episodeBaseDivisor + index + 1)
+        const base = 1 / (effective.episodeBaseDivisor + index + 1)
         const coverage = matchCoverage(episode.content, coverageTokens)
         const likeMatched = countMatches(episode.content, likeTokens)
         const factor = likeOnly(row.rank)
           ? Math.max(
               coverage.factor,
-              SCORING_PARAMS.likeFloorBase +
-                SCORING_PARAMS.likeFloorSlope *
-                  Math.min(1, likeMatched / SCORING_PARAMS.likeFloorMatches),
+              effective.likeFloorBase +
+                effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
             )
           : coverage.factor
         const expansionOnly =
@@ -271,9 +268,9 @@ export class SearchService {
           id: episode.id,
           score:
             base *
-            recencyFactor(episode.createdAt) *
+            recencyFactor(episode.createdAt, effective.recencyHalfLifeDays) *
             factor *
-            (expansionOnly ? SCORING_PARAMS.expansionOnlyPenalty : 1),
+            (expansionOnly ? effective.expansionOnlyPenalty : 1),
           snippet: makeSnippet(episode.content, parsed.query),
           episode,
           branch: likeOnly(row.rank) ? "like" : "fts",
@@ -293,9 +290,12 @@ export class SearchService {
     const ranked = filtered.sort((a, b) => b.score - a.score).slice(0, parsed.limit)
 
     // access assurance: only hits actually surfaced count as read, not the
-    // whole candidate pool that was inspected during ranking
-    for (const hit of ranked) {
-      if (hit.layer === "memory") this.storage.touchMemory(hit.id)
+    // whole candidate pool that was inspected during ranking. The optimizer's
+    // replay opts out - a replay run is not a user reading the memory.
+    if (this.options.touch !== false) {
+      for (const hit of ranked) {
+        if (hit.layer === "memory") this.storage.touchMemory(hit.id)
+      }
     }
 
     // read-time annotation: mark co-surfacing conflicting memories
@@ -307,16 +307,16 @@ export class SearchService {
       if (withIds) hit.possibleConflictWith = withIds
     }
 
-    this.logQuery(parsed, expanded, ranked)
+    this.logQuery(parsed, expanded, ranked, effective)
 
     return ranked
   }
 }
 
 /** exponential decay with a configurable half-life */
-function recencyFactor(timestamp: number): number {
+function recencyFactor(timestamp: number, halfLifeDays: number): number {
   const ageDays = (Date.now() - timestamp) / 86_400_000
-  return 0.5 ** (ageDays / SCORING_PARAMS.recencyHalfLifeDays)
+  return 0.5 ** (ageDays / halfLifeDays)
 }
 
 /**

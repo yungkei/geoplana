@@ -71,6 +71,28 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_metrics_event_time ON metrics(event, created_at);
   `,
+  // v4: self-tuning parameter store (docs/SELF-TUNING.md §3-4).
+  // Decisions as data: tunable scalars override code defaults here, so a
+  // parameter change is a table write, not a release. Generation numbers
+  // make every optimizer write auditable and restorable.
+  `
+  CREATE TABLE params (
+    key         TEXT PRIMARY KEY,
+    value       REAL NOT NULL,
+    generation  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    updated_by  TEXT NOT NULL
+  );
+  CREATE TABLE param_reports (
+    id          TEXT PRIMARY KEY,
+    created_at  INTEGER NOT NULL,
+    generation  INTEGER NOT NULL,
+    objective   TEXT NOT NULL,
+    promoted    TEXT NOT NULL,
+    bench       TEXT NOT NULL
+  );
+  CREATE INDEX idx_param_reports_time ON param_reports(created_at);
+  `,
 ]
 
 export class SchemaTooNewError extends Error {
