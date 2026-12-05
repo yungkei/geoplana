@@ -46,6 +46,28 @@ const SINGLE_SLOT_TYPES: ReadonlySet<MemoryType> = new Set([
 export const COOCCURRENCE_THRESHOLD = 0.25
 
 /**
+ * Write-time thresholds (docs: write-path optimization, 2026-12-05).
+ *
+ * Measured on the real store: lexical-neighbor conflict reporting produced
+ * 204 candidates over 74 saves, and every single resolution was keep-both
+ * - a false positive. So the write path uses overlap tiers instead of
+ * "any FTS neighbor is a conflict":
+ *
+ * - >= 0.85: near-duplicate. Same statement restated shorter = merge
+ *   (reinforce the existing row); restated richer = auto-supersede (the
+ *   elaboration replaces the thin statement; the old row is kept via
+ *   supersededBy, never deleted).
+ * - >= 0.25: genuine conflict candidate, worth a resolution decision.
+ *   Matches the read-time co-occurrence bar: CJK same-slot conflicts
+ *   share a short prefix relative to the whole statement ("缓存方案确定
+ *   为 Memcached" vs "Valkey" overlaps ~0.29), so a higher bar misses them.
+ * - below: lexical neighbor only - topically related noise is dropped
+ *   (measured: every resolution of those reports was keep-both).
+ */
+export const NEAR_DUP_OVERLAP = 0.85
+export const CONFLICT_OVERLAP = 0.25
+
+/**
  * Given a result set, return a map of memory id -> ids it conflicts with.
  * Cheap (shingle Jaccard over the small in-memory set, no extra DB queries).
  */

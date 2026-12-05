@@ -36,6 +36,7 @@ export const COUNTER_EVENTS = new Set([
   "extract:decisionExtractor",
   "extract:preferenceExtractor",
   "extract:errorExtractor",
+  "extract:approvalExtractor",
   "extract:compactionExtractor",
   /** promotion gate: a durable statement reached a shared scope */
   "promote:shared",
