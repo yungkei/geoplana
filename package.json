@@ -1,6 +1,6 @@
 {
   "name": "@yungkei/geoplana",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "mcpName": "io.github.yungkei/geoplana",
   "description": "Universal external memory for AI agents - survive context compaction, session ends, and model switches",
   "author": "yungkei",
