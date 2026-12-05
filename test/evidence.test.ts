@@ -37,7 +37,7 @@ describe("query log", () => {
     expect(logs.length).toBe(1)
     const log = logs[0]!
     expect(log.kind).toBe("query")
-    expect(log.content).toContain("package manager")
+    expect(log.content).toContain("strict mode")
     expect(log.sessionId).toBe("s1")
     expect(log.metadata.namespaces).toEqual(["global"])
     expect(log.metadata.hitCount).toBe(hits.length)
@@ -243,9 +243,9 @@ describe("replay fidelity", () => {
     expect(typeof hit.expansionOnly).toBe("boolean")
   })
 
-  // the measured real case: a Chinese query that only reaches the English
-  // memory through the concept table. Every original token is a Chinese
-  // bigram the memory cannot contain, so the hit is expansion-only.
+  // a Chinese query that only reaches the English memory through the
+  // concept table. Every original token is a Chinese bigram the memory
+  // cannot contain, so the hit is expansion-only.
   it("marks expansion-rescued hits so the concept table is measurable", () => {
     const p = makeGeoplana()
     p.memories.save({
@@ -316,10 +316,10 @@ describe("replay fidelity", () => {
     p.memories.save({
       namespace: "session:s1",
       type: "context",
-      content: "installs happened yesterday in this session",
+      content: "strict mode was enabled yesterday in this session",
       importance: 0.3,
     })
-    p.search.search({ query: "installs", limit: 5, includeEpisodes: false })
+    p.search.search({ query: "strict mode", limit: 5, includeEpisodes: false })
     const report = p.retention.qualityReport(30)
     expect(report.queryLog.scopeShare.global).toBeGreaterThan(0)
     expect(report.queryLog.scopeShare.session).toBeGreaterThan(0)

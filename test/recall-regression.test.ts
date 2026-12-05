@@ -47,8 +47,7 @@ describe("recall regression pool", () => {
     p.memories.save({
       namespace: "global",
       type: "preference",
-      content:
-        "Never store secrets or tokens in plain text config files",
+      content: "Never store secrets or tokens in plain text config files",
       importance: 0.7,
     })
     const hits = p.search.search({
@@ -64,7 +63,7 @@ describe("recall regression pool", () => {
   // queries used, so the cross-language bridge was luck, not design.
   it("keeps the cross-language concept groups in place", () => {
     const cases: Array<[string, string]> = [
-      ["密钥能不能直接写在配置文件里", "usernames"],
+      ["密钥能不能直接写在配置文件里", "secret"],
       ["写脚本的时候能不能直接用绝对路径", "path"],
       ["仓库里能不能放临时文件", "temp"],
       ["这个密钥应该放在哪里", "secret"],

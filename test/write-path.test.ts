@@ -36,7 +36,7 @@ describe("conflict precision", () => {
     const second = p.memories.save({
       namespace: "global",
       type: "decision",
-      content: "the project targets node 20 and uses better-sqlite3",
+      content: "the billing service sends renewal reminders every monday",
       importance: 0.7,
     })
     // same namespace+type, some shared vocabulary, but different statements
