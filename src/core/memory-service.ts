@@ -14,6 +14,8 @@ import {
   type UpdateMemoryInput,
   UpdateMemoryInputSchema,
 } from "../types.js"
+import { extractorNameForTag, SUSPENSION } from "./extractors.js"
+import { setExtractorSuspended } from "./params.js"
 import { CONFLICT_OVERLAP, NEAR_DUP_OVERLAP, overlapCoefficient, shingles } from "./similarity.js"
 import { contentHash } from "./text.js"
 
@@ -23,6 +25,7 @@ import { contentHash } from "./text.js"
  * the window is generous; the strongest signal wins (first matching hit).
  */
 const ATTRIBUTION_WINDOW_MS = 7 * 86_400_000
+const DAY_MS = 86_400_000
 
 export class MemoryService {
   constructor(private readonly storage: Storage) {}
@@ -206,6 +209,7 @@ export class MemoryService {
       metadata: { ...memory.metadata, [key]: count + 1 },
     })!
     this.storage.recordMetric(parsed.useful ? "feedback:useful" : "feedback:useless", 1)
+    this.recordExtractorOutcome(memory, parsed.useful)
     if (!parsed.useful) {
       const surfaced = this.findSurfacedHit(parsed.id)
       if (surfaced) this.markHit(surfaced, { useless: true })
@@ -213,6 +217,33 @@ export class MemoryService {
     }
     const creditedRank = this.attributeUse(parsed.id, { useful: true })
     return { memory: updated, creditedRank }
+  }
+
+  /**
+   * Per-extractor outcome counters and suspension evaluation
+   * (docs/SELF-TUNING.md §11b): feedback on an auto:<tag> memory is the
+   * producing extractor's outcome. >= threshold useless outcomes with
+   * zero useful ones inside the evidence window suspend the extractor for
+   * new captures; any useful outcome reverses the suspension - the
+   * evidence that changed reverses the evidence that suspended it. The
+   * flag lives in the params table (auditable, restorable, never a
+   * delete); this method only ever writes it when the value changes.
+   */
+  private recordExtractorOutcome(memory: Memory, useful: boolean): void {
+    const tag = memory.tags.find((t) => extractorNameForTag(t) !== undefined)
+    const name = tag ? extractorNameForTag(tag) : undefined
+    if (!name) return
+    this.storage.recordMetric(`extract:${name}:${useful ? "useful" : "useless"}`, 1)
+    const since = Date.now() - SUSPENSION.windowDays * DAY_MS
+    if (useful) {
+      setExtractorSuspended(this.storage, name, false)
+      return
+    }
+    const usefulCount = this.storage.metricsSince(since, `extract:${name}:useful`).length
+    const uselessCount = this.storage.metricsSince(since, `extract:${name}:useless`).length
+    if (uselessCount >= SUSPENSION.threshold && usefulCount === 0) {
+      setExtractorSuspended(this.storage, name, true)
+    }
   }
 
   /**

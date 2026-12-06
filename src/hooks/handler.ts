@@ -1,3 +1,4 @@
+import { isStructuralApproval } from "../core/extractors.js"
 import type { Geoplana } from "../core/geoplana.js"
 import { classifyIntent } from "../core/intent.js"
 import { normalizeProjectDir } from "../core/scope.js"
@@ -92,17 +93,28 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
       // "就这么办") carries no trigger words for the pattern extractors,
       // but the assistant proposal it answers IS the decision. Pair them
       // here so the approval extractor can mine the confirmed proposal.
+      // The reply need not match the word list at all: any short reply
+      // that passes the structural guards counts (docs/SELF-TUNING.md
+      // §11a), and the two paths are tagged separately in the evidence.
       const APPROVAL =
         /^(好|好的|好吧|可以|行|就这么办|就这么做|同意|OK|ok|okay|yes|是的|对|嗯|确认|批准)[。.!！\s]*$/
       for (let i = 0; i < messages.length; i++) {
         const m = messages[i]!
         if (!m.text?.trim()) continue
-        const isApproval = m.role === "user" && APPROVAL.test(m.text.trim())
+        const trimmed = m.text.trim()
+        const approvalSource =
+          m.role === "user"
+            ? APPROVAL.test(trimmed)
+              ? "wordlist"
+              : isStructuralApproval(trimmed)
+                ? "structural"
+                : undefined
+            : undefined
         // the proposal the user approved: the nearest preceding assistant
         // message in this turn. Long proposals are truncated - the archive
         // keeps the full message losslessly.
         let approvedProposal: string | undefined
-        if (isApproval) {
+        if (approvalSource) {
           for (let j = i - 1; j >= 0; j--) {
             const prev = messages[j]!
             if (prev.role === "assistant" && prev.text?.trim()) {
@@ -122,7 +134,7 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
           metadata: {
             ...meta,
             role: m.role ?? "unknown",
-            ...(approvedProposal ? { approvedProposal } : {}),
+            ...(approvedProposal ? { approvedProposal, approvalSource } : {}),
           },
           extract: true,
         })

@@ -1,4 +1,4 @@
-import type { Storage } from "../storage/storage.js"
+import type { ParamWrite, Storage } from "../storage/storage.js"
 
 /**
  * Tunable scalars as data (docs/SELF-TUNING.md §3).
@@ -114,4 +114,66 @@ export function candidatesFor(key: ParamKey, current: number): number[] {
     }
   }
   return values
+}
+
+// -- extractor suspension flags (docs/SELF-TUNING.md §11b) ---------------
+// 0/1 flags stored in the same params table as the scoring scalars:
+// generation-stamped, auditable, restorable by autotune reset - a flag
+// in existing storage, never a schema change and never a delete. They
+// live outside PARAM_SPEC, so the optimizer's coordinate descent (which
+// iterates SPEC keys only) can never touch them.
+
+const FLAG_PREFIX = "extractor:"
+const FLAG_SUFFIX = ":suspended"
+
+export function extractorFlagKey(name: string): string {
+  return `${FLAG_PREFIX}${name}${FLAG_SUFFIX}`
+}
+
+/** names of extractors currently suspended for new captures */
+export function suspendedExtractors(storage: Pick<Storage, "listParams">): Set<string> {
+  const out = new Set<string>()
+  try {
+    for (const row of storage.listParams()) {
+      if (row.key.startsWith(FLAG_PREFIX) && row.key.endsWith(FLAG_SUFFIX) && row.value === 1) {
+        out.add(row.key.slice(FLAG_PREFIX.length, -FLAG_SUFFIX.length))
+      }
+    }
+  } catch {
+    // the evidence store must never break capture
+  }
+  return out
+}
+
+/** flip one suspension flag; a no-op when the value is already correct */
+export function setExtractorSuspended(
+  storage: Pick<Storage, "listParams" | "setParams">,
+  name: string,
+  suspended: boolean,
+): void {
+  try {
+    const key = extractorFlagKey(name)
+    const want = suspended ? 1 : 0
+    const current = storage.listParams().find((r) => r.key === key)?.value
+    if (current === want) return
+    storage.setParams([{ key, value: want, updatedBy: "autotune" }])
+  } catch {
+    // evidence writes are best-effort; capture must keep working
+  }
+}
+
+/**
+ * Every existing suspension flag written back to 0 - appended to the
+ * autotune reset so `geoplana autotune --reset` restores suspended
+ * extractors together with the scoring defaults, in one generation.
+ */
+export function extractorSuspensionResets(storage: Pick<Storage, "listParams">): ParamWrite[] {
+  try {
+    return storage
+      .listParams()
+      .filter((r) => r.key.startsWith(FLAG_PREFIX) && r.key.endsWith(FLAG_SUFFIX))
+      .map((r) => ({ key: r.key, value: 0, updatedBy: "user" }))
+  } catch {
+    return []
+  }
 }

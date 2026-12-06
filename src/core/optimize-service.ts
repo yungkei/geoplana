@@ -7,6 +7,7 @@ import { runBilingualBench } from "./bench-bilingual-run.js"
 import {
   candidatesFor,
   defaultParams,
+  extractorSuspensionResets,
   nonDefaultParams,
   PARAM_SPEC,
   type ParamKey,
@@ -371,13 +372,17 @@ export class OptimizeService {
 
   /** restore the defaults as a new generation - auditable, never a delete */
   reset(): { generation: number } {
-    this.storage.setParams(
-      (Object.keys(PARAM_SPEC) as ParamKey[]).map((key) => ({
+    this.storage.setParams([
+      ...(Object.keys(PARAM_SPEC) as ParamKey[]).map((key) => ({
         key,
         value: PARAM_SPEC[key].def,
         updatedBy: "user",
       })),
-    )
+      // suspension flags are params-table state too: one generation
+      // restores the defaults and the suspended extractors together
+      // (docs/SELF-TUNING.md §11b)
+      ...extractorSuspensionResets(this.storage),
+    ])
     const { generation } = resolveParams(this.storage)
     return { generation }
   }

@@ -1,4 +1,5 @@
 import type { MetricRow } from "../storage/storage.js"
+import { EXTRACTOR_NAMES } from "./extractors.js"
 
 /**
  * What a metric row measures.
@@ -15,7 +16,7 @@ export type MetricKind = "latency" | "counter"
  * Events that record an outcome count rather than a duration.
  * Kept as a set (not a schema column) so the metric table stays unchanged.
  */
-export const COUNTER_EVENTS = new Set([
+const STATIC_COUNTER_EVENTS = [
   /** hits returned per recall */
   "hook:recall:hits",
   /** prompts too short to search */
@@ -32,12 +33,6 @@ export const COUNTER_EVENTS = new Set([
   /** explicit per-memory feedback */
   "feedback:useful",
   "feedback:useless",
-  /** candidates each extractor produced per captured episode */
-  "extract:decisionExtractor",
-  "extract:preferenceExtractor",
-  "extract:errorExtractor",
-  "extract:approvalExtractor",
-  "extract:compactionExtractor",
   /** promotion gate: a durable statement reached a shared scope */
   "promote:shared",
   /** promotion gate: a fragment stayed in the session scope */
@@ -56,7 +51,25 @@ export const COUNTER_EVENTS = new Set([
   "gc:evicted",
   "gc:activityLogs",
   "gc:metricsPruned",
+]
+
+/**
+ * Per-extractor events, derived from the extractor names so a new
+ * extractor joins every metric surface with one edit
+ * (docs/SELF-TUNING.md §11b):
+ *
+ * - `extract:<name>`: candidates the extractor produced per episode
+ * - `extract:<name>:useful|useless`: feedback outcomes on its memories
+ * - `extract:<name>:suspended`: capture runs the suspension skipped
+ */
+const EXTRACTOR_COUNTER_EVENTS = EXTRACTOR_NAMES.flatMap((name) => [
+  `extract:${name}`,
+  `extract:${name}:useful`,
+  `extract:${name}:useless`,
+  `extract:${name}:suspended`,
 ])
+
+export const COUNTER_EVENTS = new Set([...STATIC_COUNTER_EVENTS, ...EXTRACTOR_COUNTER_EVENTS])
 
 export function metricKind(event: string): MetricKind {
   return COUNTER_EVENTS.has(event) ? "counter" : "latency"

@@ -168,7 +168,9 @@ export const preferenceExtractor: Extractor = (episode) => {
  * short user approval) and captures the proposal as an episode carrying
  * metadata.approvedProposal. This extractor turns that confirmation into
  * a decision memory: the user approved it, so it carries user authority
- * even though the words are the assistant's.
+ * even though the words are the assistant's. The pairing is structural
+ * (docs/SELF-TUNING.md §11a): the reply need not match any approval
+ * word, only the length and false-positive guards.
  */
 export const approvalExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
@@ -183,9 +185,47 @@ export const approvalExtractor: Extractor = (episode) => {
       tags: ["auto:approval"],
       importance: 0.65,
       sourceEpisodeId: episode.id,
-      metadata: { sessionId: episode.sessionId },
+      metadata: {
+        sessionId: episode.sessionId,
+        // which pairing path fired (structural vs wordlist) - the two
+        // paths stay separable in the evidence (docs/SELF-TUNING.md §11a)
+        ...(typeof episode.metadata.approvalSource === "string"
+          ? { approvalSource: episode.metadata.approvalSource }
+          : {}),
+      },
     },
   ]
+}
+
+/** replies longer than this are substantive even when they look agreeable */
+const STRUCTURAL_APPROVAL_MAX_CHARS = 12
+
+/**
+ * Structural approval guards (docs/SELF-TUNING.md §11a): a short reply
+ * that asks, objects, hesitates or states its own rule is a new utterance,
+ * not an approval of the preceding proposal.
+ */
+const STRUCTURAL_REJECT =
+  /[?？]|\bbut\b|\bhowever\b|\bwait\b|但是|不过|然而|等等?|等一下|稍等|先别|别急|停|稍后|回头|hold on/i
+
+/**
+ * Is this user reply a structural approval of the preceding assistant
+ * proposal? Deliberately word-independent: production decisions arrive as
+ * terse confirmations no word list can cover (the decision extractor fired
+ * 182 times with zero yield on a real store). The guards keep the false
+ * positive rate down; the word-list path in the turn-end handler stays for
+ * confirmations the length limit would reject.
+ */
+export function isStructuralApproval(text: string): boolean {
+  const t = text.trim()
+  if (!t || t.length > STRUCTURAL_APPROVAL_MAX_CHARS) return false
+  if (STRUCTURAL_REJECT.test(t)) return false
+  // a reply carrying its own extraction trigger states a new rule or
+  // error - the pattern extractor owns it, it is not an approval
+  DECISION_PATTERN.lastIndex = 0
+  PREFERENCE_PATTERN.lastIndex = 0
+  ERROR_PATTERN.lastIndex = 0
+  return !DECISION_PATTERN.test(t) && !PREFERENCE_PATTERN.test(t) && !ERROR_PATTERN.test(t)
 }
 
 /** message: compaction_snapshot: index the snapshot as a context memory. */
@@ -207,6 +247,44 @@ export const compactionExtractor: Extractor = (episode) => {
     },
   ]
 }
+
+/**
+ * Canonical extractor names: the metric keys (`extract:<name>`), the
+ * suspension flags (`extractor:<name>:suspended`) and the tag map below
+ * all agree on these strings. A test asserts they match
+ * DEFAULT_EXTRACTORS, so adding an extractor cannot silently miss one of
+ * the three surfaces (docs/SELF-TUNING.md §11b).
+ */
+export const EXTRACTOR_NAMES = [
+  "decisionExtractor",
+  "preferenceExtractor",
+  "errorExtractor",
+  "approvalExtractor",
+  "compactionExtractor",
+] as const
+
+/** auto:<tag> -> the extractor that produced it (feedback attribution) */
+const EXTRACTOR_BY_TAG: Record<string, string> = {
+  "auto:decision": "decisionExtractor",
+  "auto:preference": "preferenceExtractor",
+  "auto:error": "errorExtractor",
+  "auto:approval": "approvalExtractor",
+  "auto:compaction": "compactionExtractor",
+}
+
+/** the extractor a feedback-tagged memory belongs to, when it is one */
+export function extractorNameForTag(tag: string): string | undefined {
+  return EXTRACTOR_BY_TAG[tag]
+}
+
+/**
+ * Suspension policy (docs/SELF-TUNING.md §11b): code constants - a
+ * threshold and a window, deliberately not PARAM_SPEC entries, so they
+ * are outside the optimizer's reach. An extractor with >= threshold
+ * useless outcomes and zero useful ones within the window is suspended
+ * for new captures; any useful outcome reverses it.
+ */
+export const SUSPENSION = { threshold: 5, windowDays: 30 } as const
 
 export const DEFAULT_EXTRACTORS: Extractor[] = [
   decisionExtractor,

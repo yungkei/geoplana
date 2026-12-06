@@ -10,6 +10,7 @@ import {
 } from "../types.js"
 import { DEFAULT_EXTRACTORS, type Extractor } from "./extractors.js"
 import type { MemoryService } from "./memory-service.js"
+import { suspendedExtractors } from "./params.js"
 import { projectDirOf, projectNamespace, scopeForType } from "./scope.js"
 import { statementIssue } from "./statement.js"
 import { contentHash, stripPrivate } from "./text.js"
@@ -80,7 +81,16 @@ export class CaptureService {
 
     const extracted: Memory[] = []
     if (parsed.extract && clean.length <= this.maxExtractChars) {
+      // feedback-driven suspension (docs/SELF-TUNING.md §11b): an extractor
+      // whose memories kept drawing useless feedback is skipped for new
+      // captures. The episode archive is unaffected - only extraction is
+      // suspended, and the counter below is the evidence that it fired.
+      const suspended = suspendedExtractors(this.storage)
       for (const extractor of this.extractors) {
+        if (suspended.has(extractor.name)) {
+          this.storage.recordMetric(`extract:${extractor.name}:suspended`, 1)
+          continue
+        }
         const candidates = extractor(episode)
         // per-extractor outcome counter: the zero rate over time tells which
         // extractor never fires (dead weight) and which one produces the

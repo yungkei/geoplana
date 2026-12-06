@@ -5,7 +5,9 @@ import type { Config } from "../config.js"
 import type { Storage } from "../storage/storage.js"
 import type { Episode, Memory } from "../types.js"
 import { APP_VERSION } from "../version.js"
+import { EXTRACTOR_NAMES } from "./extractors.js"
 import { COUNTER_EVENTS } from "./metrics.js"
+import { suspendedExtractors } from "./params.js"
 import { sharingBlock } from "./promotion.js"
 import { namespaceKind } from "./scope.js"
 
@@ -124,6 +126,13 @@ export interface QualityReport {
   extraction: {
     /** candidates each extractor produced over the window */
     perExtractor: Record<string, number>
+    /**
+     * feedback outcomes per extractor over the window (docs/SELF-TUNING.md
+     * §11b) - the counters that explain why an extractor is suspended
+     */
+    outcomes: Record<string, { useful: number; useless: number }>
+    /** extractors currently skipped on capture (params flag = 1) */
+    suspended: string[]
     /** promotion gate: durable statements that reached a shared scope */
     promoteShared: number
     /** promotion gate: fragments kept in the session scope */
@@ -287,10 +296,15 @@ export class RetentionService {
       sums.set(row.event, (sums.get(row.event) ?? 0) + row.durationMs)
     }
     const perExtractor: Record<string, number> = {}
-    for (const [event, sum] of sums) {
-      if (event.startsWith("extract:")) {
-        perExtractor[event.slice("extract:".length)] = (perExtractor[event.slice(8)] ?? 0) + sum
-      }
+    const extractionOutcomes: Record<string, { useful: number; useless: number }> = {}
+    // exact extractor names only: `extract:<name>:useful` outcome rows
+    // share the prefix and must not leak into the candidate counts
+    for (const name of EXTRACTOR_NAMES) {
+      const fired = sums.get(`extract:${name}`)
+      if (fired !== undefined) perExtractor[name] = fired
+      const useful = counts.get(`extract:${name}:useful`) ?? 0
+      const useless = counts.get(`extract:${name}:useless`) ?? 0
+      if (useful > 0 || useless > 0) extractionOutcomes[name] = { useful, useless }
     }
 
     const all = this.storage.listMemories({ limit: 10000 })
@@ -360,6 +374,8 @@ export class RetentionService {
       },
       extraction: {
         perExtractor,
+        outcomes: extractionOutcomes,
+        suspended: [...suspendedExtractors(this.storage)],
         promoteShared: counts.get("promote:shared") ?? 0,
         promoteBlocked: counts.get("promote:blocked") ?? 0,
       },

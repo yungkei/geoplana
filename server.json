@@ -3,7 +3,7 @@
   "name": "io.github.yungkei/geoplana",
   "title": "Geoplana",
   "description": "Universal external memory for AI agents across sessions and context compaction",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "repository": {
     "url": "https://github.com/yungkei/geoplana",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "@yungkei/geoplana",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

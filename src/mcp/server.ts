@@ -36,7 +36,9 @@ function defaultNamespace(type: string): string {
 export function createMcpServer(geoplana: Geoplana): McpServer {
   const server = new McpServer({
     name: "geoplana",
-    version: "0.1.0",
+    // the real release version (from package.json), not a placeholder:
+    // MCP clients surface serverInfo.version in their UIs
+    version: APP_VERSION,
   })
 
   server.registerTool(
