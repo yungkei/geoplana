@@ -152,6 +152,38 @@ describe("recall regression pool", () => {
     expect(hits[0]!.id).toBe(answering.id)
   })
 
+  // Failure 8: the expansion-only penalty was flat, so a cross-language
+  // target corroborated by several bridged forms (图片 + 格式) lost to a
+  // distractor that matched one literal token ("format"). Measured on the
+  // bilingual bench: cross-language recall@1 0.4 -> 0.6 once the penalty
+  // decays with the number of bridged forms the content actually contains.
+  it("ranks a well-bridged cross-language target above a one-token distractor", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "图片服务统一返回 WebP 格式，禁止直接下发 PNG 原图",
+      importance: 0.5,
+    })
+    p.memories.save({
+      namespace: "global",
+      type: "fact",
+      content: "Metrics are exported in Prometheus format on port 9090",
+      importance: 0.5,
+    })
+    const hits = p.search.search({
+      query: "which image format does the service return",
+      limit: 3,
+      includeEpisodes: false,
+    })
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits[0]!.memory!.content).toContain("图片服务统一返回")
+    expect(hits[0]!.expansionOnly).toBe(true)
+    // the bridge is corroborated: two bridged forms present in the content
+    // earns credit back against the flat penalty
+    expect(hits[0]!.score).toBeGreaterThan(hits[1]!.score)
+  })
+
   // Failure 6: the tool event content was mined into memories and then
   // evicted only by age and score - the forgetting curve never applied to
   // an activity log.

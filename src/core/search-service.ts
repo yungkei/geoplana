@@ -254,12 +254,22 @@ export class SearchService {
         expanded.added.length > 0 &&
         coverage.matched === 0 &&
         countMatches(memory.content, literalTokens) === 0
+      // how many expanded terms does the content actually contain? A single
+      // coincidental synonym keeps the full penalty; a cross-language target
+      // corroborated by several bridged forms earns it back linearly, so a
+      // one-token literal distractor cannot outrank a well-bridged target.
+      const bridgeMatches = expansionOnly ? countMatches(memory.content, expanded.added) : 0
+      const expansionPenalty = expansionOnly
+        ? effective.expansionOnlyPenalty +
+          (1 - effective.expansionOnlyPenalty) *
+            Math.min(1, bridgeMatches / effective.bridgeFullCredit)
+        : 1
       const score =
         base *
         (effective.importanceWeight + memory.importance) *
         recencyFactor(memory.updatedAt, effective.recencyHalfLifeDays) *
         factor *
-        (expansionOnly ? effective.expansionOnlyPenalty : 1) *
+        expansionPenalty *
         (boosted ? effective.intentBoost : 1)
       hits.push({
         layer: "memory",

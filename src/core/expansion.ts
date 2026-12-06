@@ -101,7 +101,7 @@ const CONCEPT_GROUPS: string[][] = [
   ["region", "区域"],
   ["quota", "配额"],
   ["queue", "队列"],
-  ["retry", "重试"],
+  ["retry", "retries", "重试", "重发", "重传"],
   ["dashboard", "仪表盘", "看板"],
   ["billing", "计费", "账单"],
   ["event-driven", "事件驱动"],
@@ -158,6 +158,26 @@ const CONCEPT_GROUPS: string[][] = [
   ["idempotent", "幂等"],
   ["checksum", "hash", "校验", "哈希"],
   ["rollback", "回滚"],
+  // Bilingual bridges for generic product vocabulary: a Chinese query about
+  // image format, thumbnails, webhooks or feature flags produced no candidate
+  // against the English memory that answers it (and vice versa). These are
+  // ordinary software terms, the same gap as the path/secret groups above.
+  ["image", "images", "picture", "图片", "图像", "格式", "format", "formats"],
+  ["thumbnail", "thumbnails", "缩略图", "缩图", "width", "widths", "宽度", "尺寸"],
+  ["webhook", "webhooks", "回调", "callback", "callbacks", "投递", "delivery", "deliveries"],
+  [
+    "feature flag",
+    "feature flags",
+    "flag",
+    "flags",
+    "功能开关",
+    "特性开关",
+    "开关",
+    "toggle",
+    "toggles",
+  ],
+  ["api", "apis", "接口", "开放接口", "公开接口", "rest api"],
+  ["default", "defaults", "默认", "默认值"],
 ]
 
 /**

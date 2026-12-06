@@ -30,6 +30,11 @@ export const PARAM_SPEC = {
   // measured finding #2: 0.5 loses to recency+importance; bounds let the
   // optimizer explore a stricter penalty
   expansionOnlyPenalty: { def: 0.5, min: 0.2, max: 1.0, step: 0.1 },
+  // how many expanded terms must appear in the content before a soft bridge
+  // (several corroborating synonyms) earns full credit against the flat
+  // expansion-only penalty: one coincidental LIKE token stays penalized,
+  // a cross-language target matching three bridged forms does not
+  bridgeFullCredit: { def: 3, min: 1, max: 6, step: 1 },
   intentBoost: { def: 1.5, min: 1.0, max: 2.5, step: 0.1 },
   likeFloorBase: { def: 0.25, min: 0.1, max: 0.6, step: 0.05 },
   likeFloorSlope: { def: 0.75, min: 0.2, max: 1.0, step: 0.1 },
