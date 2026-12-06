@@ -67,7 +67,19 @@ const CONCEPT_GROUPS: string[][] = [
   ["review", "code review", "评审", "审查", "检查"],
   ["error handling", "错误处理", "异常处理"],
   ["cache", "caching", "缓存"],
-  ["deploy", "deployment", "release", "releases", "部署", "发布", "上线", "发版"],
+  [
+    "deploy",
+    "deployment",
+    "release",
+    "releases",
+    "ship",
+    "ships",
+    "shipping",
+    "部署",
+    "发布",
+    "上线",
+    "发版",
+  ],
   ["timeout", "timed out", "timing out", "超时"],
   ["sync", "synchronize", "synchronization", "同步"],
   ["warehouse", "仓库", "数据仓库", "数仓"],
@@ -92,7 +104,7 @@ const CONCEPT_GROUPS: string[][] = [
     "从不",
     "缩进",
   ],
-  ["switch", "migrate", "migrated", "migrating", "切换", "迁移"],
+  ["switch", "migrate", "migrated", "migrating", "migration", "migrations", "切换", "迁移"],
   ["chose", "choose", "chosen", "decision", "decided", "选择", "决定"],
   ["artifact", "产物", "制品"],
   ["commit", "commits", "commit message", "提交", "提交信息", "提交消息", "提交说明"],
@@ -114,7 +126,7 @@ const CONCEPT_GROUPS: string[][] = [
   ["analytics", "分析", "埋点"],
   ["reporting", "report", "报表", "报告"],
   ["read replica", "replica", "只读副本"],
-  ["unpublish", "deprecate", "下架", "下掉", "撤包"],
+  ["unpublish", "deprecate", "下架", "下掉", "撤包", "下线"],
   ["workflow", "流程", "工作流"],
   ["repository", "repo", "仓库", "代码库"],
   // The groups below exist because the concept table was missing exactly the
@@ -178,6 +190,28 @@ const CONCEPT_GROUPS: string[][] = [
   ],
   ["api", "apis", "接口", "开放接口", "公开接口", "rest api"],
   ["default", "defaults", "默认", "默认值"],
+  // Round 1 additions from the 40-case corpus (docs/bench-report.ts): the
+  // expanded corpus measured zero-hits and deep misses whose queries shared
+  // no bridged vocabulary with the memory that answers them (c30 search
+  // index rebuild, c33 mobile release, c38 backup restore, c27 password
+  // reset, and the database lock/CI-migration cases). Generic software
+  // vocabulary, same rule as the groups above: curated, additive, never
+  // modified by evidence.
+  ["search", "搜索", "检索"],
+  ["index", "indexes", "索引"],
+  ["rebuild", "重建"],
+  ["backup", "backups", "备份"],
+  ["restore", "restores", "restored", "恢复", "还原"],
+  ["reset", "resets", "重置", "找回"],
+  ["mobile", "移动端", "手机端"],
+  ["month", "monthly", "每月", "个月"],
+  ["email", "emails", "邮件", "邮箱"],
+  ["avatar", "avatars", "头像"],
+  ["minute", "minutes", "分钟"],
+  ["morning", "凌晨", "早上", "早晨"],
+  ["expire", "expires", "expired", "过期", "失效"],
+  ["lock", "locks", "锁", "锁表"],
+  ["check", "checks", "checked", "检查", "查看"],
 ]
 
 /**
@@ -226,6 +260,28 @@ function asciiMatches(term: string, form: string): boolean {
 function cjkMatches(term: string, form: string): boolean {
   if (form.length < 2) return false
   return term.includes(form) || (term.length >= 2 && form.includes(term))
+}
+
+/**
+ * Distinct query-side concepts the content corroborates through bridged
+ * forms. Counting raw matched terms over-credits synonyms of ONE concept
+ * (deploy/release/releases all come from the single source form that
+ * matched the Chinese word for "release"), which let an English memory
+ * about release cadence outrank the literal target on a Chinese query.
+ * One source form = one corroborated concept, regardless of how many of
+ * its targets appear in the content.
+ */
+export function corroboratedSources(
+  content: string,
+  pairs: ReadonlyArray<{ source: string; target: string }>,
+): number {
+  const lower = content.toLowerCase()
+  const covered = new Set<string>()
+  for (const p of pairs) {
+    if (!lower.includes(p.target.toLowerCase())) continue
+    covered.add(p.source.toLowerCase())
+  }
+  return covered.size
 }
 
 /**

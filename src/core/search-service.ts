@@ -2,7 +2,7 @@ import { v7 as uuidv7 } from "uuid"
 import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
-import { type ExpandedQuery, expandQuery } from "./expansion.js"
+import { corroboratedSources, type ExpandedQuery, expandQuery } from "./expansion.js"
 import { defaultParams, type Params, resolveParams } from "./params.js"
 import { namespaceKind } from "./scope.js"
 import { detectCooccurringConflicts } from "./similarity.js"
@@ -189,8 +189,13 @@ export class SearchService {
     const { coverageTokens } = original
     // terms the trigram index cannot express, from the ORIGINAL query: a
     // literal match on one of them is evidence, an expansion-only match is
-    // not
-    const literalTokens = [...original.shortTokens, ...original.bigramTokens]
+    // not. Purely numeric tokens are excluded: a document that happens to
+    // contain "2" (the hour in "at 2 in the morning") is not a literal
+    // match for "搜索索引凌晨 2 点重建吗", and treating it as one threw
+    // away the bridge credit of the memory that actually answers.
+    const literalTokens = [...original.shortTokens, ...original.bigramTokens].filter((t) =>
+      LEXICAL_TOKEN.test(t),
+    )
     // candidate generation: widen the FTS query with concept synonyms and
     // intent-scoped terms, so paraphrased / cross-language queries reach the
     // pool at all. Coverage scoring below still uses the ORIGINAL tokens.
@@ -238,17 +243,6 @@ export class SearchService {
       const boosted = parsed.boostTypes?.includes(memory.type) ?? false
       const coverage = matchCoverage(memory.content, coverageTokens)
       const likeMatched = countMatches(memory.content, likeTokens)
-      // a LIKE-only row (rank 0.0) matched a term the trigram index cannot
-      // express - a two-character Chinese word, for instance. Without a
-      // coverage floor it would enter the candidate pool and then lose
-      // every ranking round, because trigram coverage is 0 for it.
-      const factor = likeOnly(row.rank)
-        ? Math.max(
-            coverage.factor,
-            effective.likeFloorBase +
-              effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
-          )
-        : coverage.factor
       // documents that only match expanded terms rank below literal matches
       const expansionOnly =
         expanded.added.length > 0 &&
@@ -258,7 +252,34 @@ export class SearchService {
       // coincidental synonym keeps the full penalty; a cross-language target
       // corroborated by several bridged forms earns it back linearly, so a
       // one-token literal distractor cannot outrank a well-bridged target.
-      const bridgeMatches = expansionOnly ? countMatches(memory.content, expanded.added) : 0
+      // Corroboration is counted per query-side CONCEPT, not per matched
+      // form: deploy/release/releases are all synonyms of the single source
+      // concept that matched the query, so a memory about release cadence
+      // cannot claim three independent corroborations.
+      const bridgeMatches = expansionOnly ? corroboratedSources(memory.content, expanded.pairs) : 0
+      // A cross-language target has zero coverage of the ORIGINAL query
+      // tokens by construction - its terms live on the other side of the
+      // bridge. Without this, every such target is pinned at the 0.25
+      // coverage floor while a same-language distractor matching one
+      // incidental token scores higher and is not expansion-penalized
+      // (measured: cross-language recall@1 0.325 with targets at rank 2-8).
+      // Corroborated bridged forms count as coverage the same way a
+      // LIKE-only row's term matches earn their floor.
+      const bridgeCoverage = expansionOnly
+        ? 0.25 + 0.75 * Math.min(1, bridgeMatches / effective.bridgeFullCredit)
+        : 0
+      // a LIKE-only row (rank 0.0) matched a term the trigram index cannot
+      // express - a two-character Chinese word, for instance. Without a
+      // coverage floor it would enter the candidate pool and then lose
+      // every ranking round, because trigram coverage is 0 for it.
+      const factor = likeOnly(row.rank)
+        ? Math.max(
+            coverage.factor,
+            bridgeCoverage,
+            effective.likeFloorBase +
+              effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
+          )
+        : Math.max(coverage.factor, bridgeCoverage)
       const expansionPenalty = expansionOnly
         ? effective.expansionOnlyPenalty +
           (1 - effective.expansionOnlyPenalty) *
@@ -364,6 +385,13 @@ function recencyFactor(timestamp: number, halfLifeDays: number): number {
   const ageDays = (Date.now() - timestamp) / 86_400_000
   return 0.5 ** (ageDays / halfLifeDays)
 }
+
+/**
+ * A token that carries meaning on its own: it has at least one letter or
+ * CJK character. Bare numbers ("2", "30") match too many documents to
+ * count as evidence of a literal match.
+ */
+const LEXICAL_TOKEN = /[\p{L}]/u
 
 /**
  * Match coverage: fraction of query tokens present in the content.
