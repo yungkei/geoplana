@@ -1,4 +1,4 @@
-import type { Episode, SaveMemoryInput } from "../types.js"
+﻿import type { Episode, SaveMemoryInput } from "../types.js"
 import { cleanStatement, isErrorFragment } from "./statement.js"
 
 /**
@@ -42,10 +42,10 @@ export function isUserVoice(episode: Episode): boolean {
  * Decision triggers.
  *
  * The Chinese forms matter more than they look: the measured gap on a real
- * store was that "必须使用 ESLint" and "统一用 uv" - the way people actually
- * state a hard rule - matched nothing, because only 决定/改用/采用/选择/改为/
- * 换成/不再用 were recognised. Longer forms come first so 必须使用 wins over
- * 必须用.
+ * store was that phrasings like "必须使用 X" and "统一用 Y" - the way people
+ * actually state a hard rule - matched nothing, because only 决定/改用/采用/
+ * 选择/改为/换成/不再用 were recognised. Longer forms come first so 必须使用
+ * wins over 必须用.
  */
 const DECISION_PATTERN =
   /(?:决定|改用|采用|选择|改为|换成|不再?用|必须使用|必须用|应该使用|应该用|统一使用|统一用|我们用|咱们用|沿用|decided?|decide to|we'?ll use|switch(?:ed)? to|let's go with)[：:，,\s]?(?<what>[^\n。；;]{4,300})/gi
