@@ -70,6 +70,15 @@ export interface ParamReportRow {
   bench: string
 }
 
+/** one learned concept pair (source token -> added expansion term) */
+export interface LearnedPairRow {
+  source: string
+  target: string
+  evidence: number
+  createdAt: number
+  updatedAt: number
+}
+
 /**
  * Storage abstraction. Every core service depends only on this interface,
  * so the underlying engine (SQLite today) can later be swapped for a
@@ -196,6 +205,15 @@ export interface Storage {
   insertParamReport(report: ParamReportRow): void
   /** most recent optimizer report, null when none */
   latestParamReport(): ParamReportRow | null
+
+  // -- learned concept pairs (docs/SELF-TUNING.md §5) -------------------------
+  /** every learned pair row, active or not (evidence count decides) */
+  listLearnedPairs(): LearnedPairRow[]
+  /**
+   * Add one corroboration for a (source, target) pair: insert if new,
+   * increment evidence otherwise. Never deletes.
+   */
+  corroborateLearnedPair(source: string, target: string): void
   /**
    * Prune metric samples. Latency events die with the hot window; counter
    * events are the long-term evidence (zero-hit trend, extraction

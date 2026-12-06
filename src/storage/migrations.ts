@@ -93,6 +93,20 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_param_reports_time ON param_reports(created_at);
   `,
+  // v5: learned cross-language concept pairs (docs/SELF-TUNING.md §5).
+  // Mined from query-log evidence: an expansion-rescued hit that was later
+  // marked used/useful corroborates the (original token, added term) pair.
+  // A pair activates for expansion after enough corroborations.
+  `
+  CREATE TABLE learned_pairs (
+    source      TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    evidence    INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+  `,
 ]
 
 export class SchemaTooNewError extends Error {

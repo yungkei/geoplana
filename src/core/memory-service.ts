@@ -221,13 +221,44 @@ export class MemoryService {
    * report can tell "found at rank 1" from "found, but buried". The hit in
    * the log is marked too (write-back), which is what makes per-query
    * outcomes - and the labeled-outcome exit gate for self-tuning - countable.
+   *
+   * Learned-pairs corroboration (docs/SELF-TUNING.md §5): when the credited
+   * hit was expansion-rescued, the pairs that produced it earned their keep,
+   * so each gets one corroboration toward activation.
    */
   private attributeUse(id: string, extraFlags?: Record<string, unknown>): number | null {
     const found = this.findSurfacedHit(id)
     if (!found) return null
     this.storage.recordMetric("recall:used", found.rank)
     this.markHit(found, { used: true, ...extraFlags })
+    this.corroboratePairs(found)
     return found.rank
+  }
+
+  /**
+   * Corroborate the expansion pairs of a query whose expansion-rescued hit
+   * was just credited as used. Only pairs whose target was actually an
+   * expansion-added term count; a literal hit proves nothing about them.
+   * Never throws - corroboration is best-effort evidence.
+   */
+  private corroboratePairs(found: { episode: Episode; index: number }): void {
+    try {
+      const hits = found.episode.metadata.hits
+      if (!Array.isArray(hits)) return
+      const hit = hits[found.index] as { expansionOnly?: unknown } | null
+      if (!hit || hit.expansionOnly !== true) return
+      const expansion = found.episode.metadata.expansion as { pairs?: unknown } | undefined
+      if (!expansion || !Array.isArray(expansion.pairs)) return
+      for (const pair of expansion.pairs) {
+        if (typeof pair !== "object" || pair === null) continue
+        const record = pair as { source?: unknown; target?: unknown }
+        if (typeof record.source === "string" && typeof record.target === "string") {
+          this.storage.corroborateLearnedPair(record.source, record.target)
+        }
+      }
+    } catch {
+      // evidence must never break the feedback path
+    }
   }
 
   /** locate the newest query-log hit that surfaced this memory id */

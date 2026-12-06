@@ -133,6 +133,7 @@ function likeAnyClauses(column: string, terms: string[]): { sql: string; params:
 
 import type {
   EpisodeFilter,
+  LearnedPairRow,
   MemoryFilter,
   MetricRow,
   MigrationRecord,
@@ -843,6 +844,29 @@ export class SqliteStorage implements Storage {
       )
       .get() as ParamReportRow | undefined
     return row ?? null
+  }
+
+  // -- learned concept pairs (docs/SELF-TUNING.md §5) -------------------------
+
+  listLearnedPairs(): LearnedPairRow[] {
+    return this.db
+      .prepare(
+        `SELECT source, target, evidence, created_at AS createdAt, updated_at AS updatedAt
+         FROM learned_pairs ORDER BY evidence DESC`,
+      )
+      .all() as LearnedPairRow[]
+  }
+
+  corroborateLearnedPair(source: string, target: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO learned_pairs (source, target, evidence, created_at, updated_at)
+         VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT (source, target) DO UPDATE SET
+           evidence = evidence + 1,
+           updated_at = excluded.updated_at`,
+      )
+      .run(source, target, Date.now(), Date.now())
   }
 
   deleteMetricsOlderThan(

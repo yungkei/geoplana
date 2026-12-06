@@ -26,6 +26,13 @@ export interface ExpandedQuery {
   text: string
   /** terms added by expansion */
   added: string[]
+  /**
+   * which original query term pulled in which added form. The learned-pairs
+   * miner needs this mapping: when an expansion-rescued hit is later marked
+   * used, the (source, target) pair gets corroborated - a bare `added` list
+   * could not attribute the rescue to a specific pair.
+   */
+  pairs: Array<{ source: string; target: string }>
 }
 
 /**
@@ -205,13 +212,18 @@ function cjkMatches(term: string, form: string): boolean {
  * Expand a free-text query with concept synonyms and intent-scoped terms.
  * Deterministic and side-effect free: same query, same result.
  */
-export function expandQuery(query: string, intent?: RecallIntent): ExpandedQuery {
+export function expandQuery(
+  query: string,
+  intent?: RecallIntent,
+  learnedPairs?: ReadonlyArray<{ source: string; target: string }>,
+): ExpandedQuery {
   const trimmed = query.trim()
-  if (!trimmed) return { text: query, added: [] }
+  if (!trimmed) return { text: query, added: [], pairs: [] }
   const profile = intent ?? classifyIntent(trimmed).intent
   const lowerQuery = trimmed.toLowerCase()
   const terms = splitQueryTerms(trimmed)
   const added = new Set<string>()
+  const pairs: Array<{ source: string; target: string }> = []
 
   const alreadyPresent = (form: string): boolean => {
     const f = form.toLowerCase()
@@ -222,20 +234,45 @@ export function expandQuery(query: string, intent?: RecallIntent): ExpandedQuery
   for (const term of terms) {
     const lower = term.toLowerCase()
     for (const group of CONCEPT_GROUPS) {
-      const matched = group.some((form) => {
+      // the matched FORM is the pair source - the vocabulary the user
+      // actually used ("密钥"), not the whole query term it appeared in.
+      // A whole-query source would make the learned pair unusable: no later
+      // query contains that exact string.
+      const matchedForm = group.find((form) => {
         if (isCjk(form)) return cjkMatches(lower, form)
         // multi-word forms ("pull request") match against the query text -
         // term splitting never yields them as a single term
         if (form.includes(" ")) return lowerQuery.includes(form)
         return asciiMatches(lower, form)
       })
-      if (!matched) continue
+      if (!matchedForm) continue
       for (const form of group) {
         if (form === term.toLowerCase()) continue
         if (alreadyPresent(form)) continue
         if (FTS_STOPWORDS.has(form)) continue
+        if (added.has(form)) continue
         added.add(form)
+        pairs.push({ source: matchedForm, target: form })
       }
+    }
+  }
+
+  // learned pairs (docs/SELF-TUNING.md §5): mined from expansion-rescued
+  // hits that were later marked used. They are additive only - the curated
+  // table above is never modified by the optimizer.
+  if (learnedPairs) {
+    for (const pair of learnedPairs) {
+      const source = pair.source.toLowerCase()
+      const matched = isCjk(pair.source)
+        ? cjkMatches(lowerQuery, pair.source)
+        : lowerQuery.includes(source)
+      if (!matched) continue
+      const target = pair.target
+      if (alreadyPresent(target)) continue
+      if (FTS_STOPWORDS.has(target)) continue
+      if (added.has(target)) continue
+      added.add(target)
+      pairs.push({ source: pair.source, target })
     }
   }
 
@@ -245,6 +282,6 @@ export function expandQuery(query: string, intent?: RecallIntent): ExpandedQuery
     added.add(term)
   }
 
-  if (added.size === 0) return { text: query, added: [] }
-  return { text: `${trimmed} ${[...added].join(" ")}`, added: [...added] }
+  if (added.size === 0) return { text: query, added: [], pairs: [] }
+  return { text: `${trimmed} ${[...added].join(" ")}`, added: [...added], pairs }
 }

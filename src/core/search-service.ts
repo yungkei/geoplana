@@ -44,10 +44,6 @@ export interface SearchOptions {
  */
 export const SCORING_PARAMS: Params = defaultParams()
 
-/**
- * Phase 1 retrieval: FTS5 (BM25) over both layers.
- * Phase 2 adds vector search + RRF fusion behind this same interface.
- */
 export class SearchService {
   constructor(
     private readonly storage: Storage,
@@ -59,6 +55,23 @@ export class SearchService {
      */
     private readonly paramsOverride?: Partial<Params>,
   ) {}
+
+  /**
+   * Learned concept pairs that earned activation (docs/SELF-TUNING.md §5):
+   * a pair needs 3 corroborations from expansion-rescued hits that were
+   * later marked used. Loaded per search so new pairs activate without a
+   * restart; a storage failure degrades to no learned pairs.
+   */
+  private activeLearnedPairs(): Array<{ source: string; target: string }> {
+    try {
+      return this.storage
+        .listLearnedPairs()
+        .filter((pair) => pair.evidence >= 3)
+        .map((pair) => ({ source: pair.source, target: pair.target }))
+    } catch {
+      return []
+    }
+  }
 
   search(input: SearchInput): SearchHit[] {
     const start = Date.now()
@@ -121,10 +134,12 @@ export class SearchService {
           params: { ...params, expansion: this.options.expansion !== false },
           // expansion provenance: which terms the concept table added.
           // Without this, the evidence cannot tell a literal hit from an
-          // expansion-rescued one.
+          // expansion-rescued one. `pairs` maps each original term to the
+          // form it added - the learned-pairs miner needs the attribution.
           expansion: {
             on: expanded.added.length > 0 || expanded.text !== parsed.query,
             added: expanded.added.slice(0, 32),
+            pairs: expanded.pairs.slice(0, 32),
           },
           hitCount: hits.length,
           hits: hits.map((h, i) => ({
@@ -179,10 +194,17 @@ export class SearchService {
     // candidate generation: widen the FTS query with concept synonyms and
     // intent-scoped terms, so paraphrased / cross-language queries reach the
     // pool at all. Coverage scoring below still uses the ORIGINAL tokens.
+    // Learned pairs (docs/SELF-TUNING.md §5) activate at 3 corroborations -
+    // they are additive next to the curated concept table.
+    const activeLearnedPairs = this.options.expansion === false ? [] : this.activeLearnedPairs()
     const expanded =
       this.options.expansion === false
-        ? { text: parsed.query, added: [] as string[] }
-        : expandQuery(parsed.query)
+        ? {
+            text: parsed.query,
+            added: [] as string[],
+            pairs: [] as Array<{ source: string; target: string }>,
+          }
+        : expandQuery(parsed.query, undefined, activeLearnedPairs)
     // the LIKE branch is matched against the EXPANDED text, so the evidence
     // it produced has to be read from the expanded tokens
     const expandedTokens = tokenizeQuery(expanded.text)

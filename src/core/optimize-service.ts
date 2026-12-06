@@ -280,16 +280,24 @@ export class OptimizeService {
       if (!improved) break
     }
     report.active = nonDefaultParams(current)
-    if (Object.keys(report.promoted).length === 0) return report
+
+    // Phase B: importance calibration runs on every apply, independent of
+    // parameter promotion - it is a separate learning mechanism with its
+    // own evidence (outcome counts on memories), not a replay result.
+    const calibration = dryRun ? [] : this.calibrateImportance()
+
+    if (Object.keys(report.promoted).length === 0 && calibration.length === 0) return report
 
     if (!dryRun) {
-      this.storage.setParams(
-        (Object.entries(report.promoted) as Array<[ParamKey, number]>).map(([key, value]) => ({
-          key,
-          value,
-          updatedBy: "optimizer",
-        })),
-      )
+      if (Object.keys(report.promoted).length > 0) {
+        this.storage.setParams(
+          (Object.entries(report.promoted) as Array<[ParamKey, number]>).map(([key, value]) => ({
+            key,
+            value,
+            updatedBy: "optimizer",
+          })),
+        )
+      }
       const { generation: newGen } = resolveParams(this.storage)
       report.generation = newGen
       this.storage.insertParamReport({
@@ -298,11 +306,45 @@ export class OptimizeService {
         generation: newGen,
         objective: JSON.stringify({ baseline, candidates: report.candidates }),
         promoted: JSON.stringify(report.promoted),
-        bench: JSON.stringify({ guard: "bench", tolerance: BENCH_TOLERANCE }),
+        bench: JSON.stringify({
+          guard: "bench+bilingual",
+          tolerance: BENCH_TOLERANCE,
+          importanceCalibration: calibration,
+        }),
       })
       report.gate = "promoted"
     }
     return report
+  }
+
+  /**
+   * Importance self-calibration (docs/SELF-TUNING.md §6): memories with at
+   * least 3 outcome events (useful/useless feedback) get a bounded nudge.
+   * Useful pulls up, useless pushes down with double weight - a useless
+   * rating cost someone a read. Pinned memories are exempt; the range is
+   * clamped to [0.1, 1.0]. Returns the nudges for the run report.
+   */
+  private calibrateImportance(): Array<{ id: string; from: number; to: number }> {
+    const nudges: Array<{ id: string; from: number; to: number }> = []
+    const memories = this.storage.listMemories({ limit: 10000 })
+    for (const memory of memories) {
+      if (memory.pinned) continue
+      const meta = memory.metadata as Record<string, unknown>
+      const useful = typeof meta.feedbackUseful === "number" ? meta.feedbackUseful : 0
+      const useless = typeof meta.feedbackUseless === "number" ? meta.feedbackUseless : 0
+      const events = useful + useless
+      if (events < 3) continue
+      // net signal: useless counts double; needs to clear the noise floor
+      const net = useful - useless * 2
+      if (Math.abs(net) < 2) continue
+      const step = net > 0 ? 0.05 : -0.05
+      const from = memory.importance
+      const to = Math.min(1.0, Math.max(0.1, from + step))
+      if (to === from) continue
+      this.storage.updateMemory(memory.id, { importance: to })
+      nudges.push({ id: memory.id, from, to })
+    }
+    return nudges
   }
 
   /** queries without any outcome label - context for the label rate */
