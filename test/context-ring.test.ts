@@ -13,16 +13,19 @@ import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
 import type { Memory } from "../src/types.js"
 
-function makeStore(): { storage: SqliteStorage; insert: (id: string, content: string) => void } {
+function makeStore(): {
+  storage: SqliteStorage
+  insert: (id: string, content: string, tags?: string[]) => void
+} {
   const storage = new SqliteStorage(openMemoryDatabase())
-  const insert = (id: string, content: string): void => {
+  const insert = (id: string, content: string, tags: string[] = []): void => {
     const memory: Memory = {
       id,
       namespace: "global",
       type: "fact",
       content,
       summary: null,
-      tags: [],
+      tags,
       metadata: {},
       importance: 0.5,
       pinned: false,
@@ -147,6 +150,73 @@ describe("context ring", () => {
       })
       expect(hits.map((h) => h.id)).not.toContain("b")
       expect(hits.map((h) => h.id)).toContain("a")
+    } finally {
+      storage.close()
+    }
+  })
+
+  // contextSlots (default 3, docs/anchor-slots-sweep.ts): in a crowded
+  // pool a discounted neighbour can never outrank the direct hits - the
+  // reservation is what makes the ring visible there. Measured on
+  // LOCOMO conv-42#q0: evidence at 0.0057 vs rank-10 direct at 0.0100.
+  it("reserves ctx slots in a crowded pool, and only then", () => {
+    const { storage, insert } = makeStore()
+    try {
+      insert("p", "webhook retries use exponential backoff for every payload")
+      insert("ans", "the release was tagged v2 and shipped at dawn") // no overlap
+      for (let i = 0; i < 12; i++) {
+        insert(`d${i}`, `webhook retry policy handbook chapter ${i} with retry tables`)
+      }
+      const query = {
+        query: "webhook retry policy",
+        namespaces: ["global"],
+        limit: 5,
+        includeEpisodes: false,
+      }
+      // a tiny factor makes the neighbour lose every score competition
+      const off = new SearchService(
+        storage,
+        { queryLog: false },
+        { contextNeighborFactor: 0.05, contextSlots: 0 },
+      )
+      expect(off.search(query).map((h) => h.id)).not.toContain("ans")
+      const on = new SearchService(
+        storage,
+        { queryLog: false },
+        { contextNeighborFactor: 0.05, contextSlots: 2 },
+      )
+      const hits = on.search(query)
+      const ringed = hits.find((h) => h.id === "ans")
+      expect(ringed).toBeDefined()
+      expect(ringed!.branch).toBe("ctx")
+      // reservation never inflates the result size, and the reserved
+      // slots come out of the direct tail: limit 5 with 1 ctx present
+      // means exactly 4 direct hits, and no ctx outranks a direct hit
+      expect(hits).toHaveLength(5)
+      expect(hits.filter((h) => h.branch !== "ctx")).toHaveLength(4)
+      expect(hits[0]!.branch).not.toBe("ctx")
+    } finally {
+      storage.close()
+    }
+  })
+
+  // a reserved slot must not smuggle in a neighbour the caller filtered
+  // out: the tag filter binds ring entries exactly like direct hits
+  it("applies the tag filter to ring neighbours", () => {
+    const { storage, insert } = makeStore()
+    try {
+      insert("p", "webhook retries use exponential backoff for every payload", ["keep"])
+      insert("ans", "the release was tagged v2 and shipped at dawn") // untagged
+      const search = new SearchService(storage, { queryLog: false })
+      const hits = search.search({
+        query: "webhook retry policy",
+        namespaces: ["global"],
+        tags: ["keep"],
+        limit: 3,
+        includeEpisodes: false,
+      })
+      expect(hits.map((h) => h.id)).toContain("p")
+      expect(hits.map((h) => h.id)).not.toContain("ans")
     } finally {
       storage.close()
     }

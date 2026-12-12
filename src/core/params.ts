@@ -51,6 +51,15 @@ export const PARAM_SPEC = {
   contextNeighborFactor: { def: 0.5, min: 0.0, max: 1.0, step: 0.05 },
   // how many top-ranked hits get their neighbours surfaced (0 = ring off)
   contextExpandTopK: { def: 3, min: 0, max: 10, step: 1 },
+  // reserved final slots for ring (ctx) hits; 0 = pure score competition
+  // (the 1.2.2 behavior). Measured: widening contextExpandTopK alone
+  // changes nothing in a crowded pool - a discounted neighbour at 0.0057
+  // never outranks a rank-10 direct hit at 0.0100 (LOCOMO conv-42#q0).
+  // Reservation guarantees the ring is VISIBLE, not just scored. Default
+  // 3 from docs/anchor-slots-sweep.ts: LOCOMO recall@10 0.775 -> 0.800,
+  // zeroHits 9 -> 8, @1/@3 and the bilingual track unchanged; slots 1/2
+  // evict rank-9/10 direct evidence and are net-negative.
+  contextSlots: { def: 3, min: 0, max: 3, step: 1 },
   likeFloorBase: { def: 0.25, min: 0.1, max: 0.6, step: 0.05 },
   likeFloorSlope: { def: 0.75, min: 0.2, max: 1.0, step: 0.1 },
   likeFloorMatches: { def: 3, min: 1, max: 10, step: 1 },

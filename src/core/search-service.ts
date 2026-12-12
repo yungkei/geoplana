@@ -372,7 +372,7 @@ export class SearchService {
     const withContext = this.addContextNeighbors(filtered, parsed, effective)
 
     const sorted = withContext.sort((a, b) => b.score - a.score)
-    const ranked = sorted.slice(0, parsed.limit)
+    const ranked = this.sliceWithContextSlots(sorted, parsed.limit, effective.contextSlots)
 
     // access assurance: only hits actually surfaced count as read, not the
     // whole candidate pool that was inspected during ranking. The optimizer's
@@ -430,6 +430,9 @@ export class SearchService {
         // superseded rows stay out of the ring unless the caller asked
         // for them, mirroring the direct pool's rule
         if (neighbor.supersededBy && !parsed.includeSuperseded) continue
+        // the tag filter binds ring entries too: a reserved ctx slot must
+        // not smuggle in a neighbour the caller explicitly filtered out
+        if (parsed.tags && !parsed.tags.some((t) => neighbor.tags.includes(t))) continue
         const score = parent.score * effective.contextNeighborFactor
         const existing = byId.get(neighbor.id)
         if (existing) {
@@ -451,6 +454,25 @@ export class SearchService {
       }
     }
     return extra.length > 0 ? [...hits, ...extra] : hits
+  }
+
+  /**
+   * ctx slot reservation (default 0 = pure score competition, the 1.2.2
+   * behavior). A discounted ring neighbour can lose every ranking round
+   * in a crowded pool even when it sits one turn away from a strong hit
+   * (measured: LOCOMO conv-42#q0's evidence scored 0.0057 vs the pool's
+   * rank-10 direct hit at 0.0100, so widening contextExpandTopK changed
+   * nothing). With slots > 0, up to that many final positions are
+   * reserved for the best ctx hits; direct hits fill the rest. The
+   * stable sort keeps a direct hit ahead of its own context on ties.
+   */
+  private sliceWithContextSlots(sorted: SearchHit[], limit: number, slots: number): SearchHit[] {
+    if (slots <= 0) return sorted.slice(0, limit)
+    const direct = sorted.filter((h) => h.branch !== "ctx")
+    const ctx = sorted.filter((h) => h.branch === "ctx")
+    const ctxTake = Math.min(slots, ctx.length, limit)
+    const merged = [...direct.slice(0, limit - ctxTake), ...ctx.slice(0, ctxTake)]
+    return merged.sort((a, b) => b.score - a.score)
   }
 }
 
