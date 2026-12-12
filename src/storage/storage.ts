@@ -60,6 +60,35 @@ export interface ParamWrite {
   updatedBy: string
 }
 
+/** one recall of a decision memory, read off a query-log episode hit */
+export interface TimelineRecall {
+  at: number
+  query: string
+  rank: number
+  branch: string
+  /**
+   * useful/useless = explicit feedback written back onto the hit;
+   * used = deliberately fetched but never rated; unlabeled = no outcome
+   */
+  outcome: "useful" | "useless" | "used" | "unlabeled"
+}
+
+export interface DecisionTimelineEntry {
+  memory: Memory
+  recalls: TimelineRecall[]
+}
+
+export interface DecisionTimelineResult {
+  /** newest decision first; recalls oldest-first, then rank within a query */
+  decisions: DecisionTimelineEntry[]
+  /**
+   * compressed query episodes inside the window: their hit metadata is
+   * gone, so they cannot contribute recalls - reported so a low recall
+   * count stays explainable
+   */
+  compressedSkipped: number
+}
+
 /** one optimizer report row */
 export interface ParamReportRow {
   id: string
@@ -117,6 +146,18 @@ export interface Storage {
    * the question-echo turn that matches the query lexically.
    */
   getAdjacentMemories(id: string): { prev: Memory | null; next: Memory | null }
+  /**
+   * Decision memories created inside the window, each with the recalls
+   * the query log attributes to them (docs/TIMELINE-DESIGN.md). Purely
+   * read-only: aggregates the memories table and query-log episodes,
+   * capped at 10 recalls per decision so one hot decision cannot crowd
+   * the report. Never invents recall lines from counters.
+   */
+  decisionTimeline(input: {
+    sinceMs: number
+    limit: number
+    includeSuperseded: boolean
+  }): DecisionTimelineResult
 
   // -- episodes ------------------------------------------------------------
   insertEpisode(episode: Episode): void

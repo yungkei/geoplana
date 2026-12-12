@@ -6,6 +6,7 @@ import { Geoplana } from "../core/geoplana.js"
 import { createStorage } from "../storage/index.js"
 import { MIGRATIONS } from "../storage/migrations.js"
 import { APP_VERSION } from "../version.js"
+import { renderTimeline, timelineJson } from "./timeline.js"
 
 function open() {
   const config = loadConfig()
@@ -303,6 +304,40 @@ const stats = defineCommand({
           events: perf,
         },
       })
+    }),
+})
+
+const timeline = defineCommand({
+  meta: {
+    name: "timeline",
+    description: "Check decisions I saved were actually recalled, and whether they helped",
+  },
+  args: {
+    days: { type: "string", description: "show the last N days (default 30)" },
+    limit: {
+      type: "string",
+      description: "max decision memories listed, newest first (default 20)",
+    },
+    all: { type: "boolean", default: false, description: "include superseded decisions (marked)" },
+    json: {
+      type: "boolean",
+      default: false,
+      description: "emit the same data as JSON for scripting",
+    },
+  },
+  run: async ({ args }) =>
+    withGeoplana((p) => {
+      const days = args.days ? Number(args.days) : 30
+      const limit = args.limit ? Number(args.limit) : 20
+      const sinceMs = Date.now() - days * 86_400_000
+      const result = p.storage.decisionTimeline({
+        sinceMs,
+        limit,
+        includeSuperseded: args.all === true,
+      })
+      if (args.json) return print(timelineJson(result, days, sinceMs))
+      const queryLog = loadConfig().metrics.queryLog !== false
+      process.stdout.write(renderTimeline(result, { days, queryLog }))
     }),
 })
 
@@ -616,6 +651,7 @@ const main = defineCommand({
     import: importCmd,
     mcp,
     stats,
+    timeline,
     gc,
     migrate,
     autotune,

@@ -132,6 +132,7 @@ function likeAnyClauses(column: string, terms: string[]): { sql: string; params:
 // ---------------------------------------------------------------------------
 
 import type {
+  DecisionTimelineResult,
   EpisodeFilter,
   LearnedPairRow,
   MemoryFilter,
@@ -143,6 +144,7 @@ import type {
   SearchRow,
   Storage,
   TableCounts,
+  TimelineRecall,
 } from "./storage.js"
 
 function memoryFilterSql(
@@ -247,6 +249,70 @@ export class SqliteStorage implements Storage {
     const prev = (this.adjacentPrevStmt.get(id, id) as MemoryRow | undefined) ?? null
     const next = (this.adjacentNextStmt.get(id, id) as MemoryRow | undefined) ?? null
     return { prev: prev ? rowToMemory(prev) : null, next: next ? rowToMemory(next) : null }
+  }
+
+  decisionTimeline(input: {
+    sinceMs: number
+    limit: number
+    includeSuperseded: boolean
+  }): DecisionTimelineResult {
+    // decisions newest-first inside the window; superseded rows join only
+    // on request (they are marked in the output by the caller)
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories
+          WHERE type = 'decision' AND created_at >= ?
+            ${input.includeSuperseded ? "" : "AND superseded_by IS NULL"}
+          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(input.sinceMs, input.limit) as MemoryRow[]
+    const decisions = rows.map(rowToMemory)
+    if (decisions.length === 0) return { decisions: [], compressedSkipped: 0 }
+
+    const entries = decisions.map((memory) => ({ memory, recalls: [] as TimelineRecall[] }))
+    const byId = new Map(entries.map((entry) => [entry.memory.id, entry]))
+    const RECALL_CAP = 10
+    let compressedSkipped = 0
+    // listEpisodes returns newest-first; reverse to oldest-first so each
+    // decision keeps its earliest recalls and the per-decision cap is
+    // deterministic. Window-bounded scan: the query log is pruned with
+    // the hot window, so this never walks the whole archive.
+    const episodes = this.listEpisodes({
+      kind: "query",
+      createdAfter: input.sinceMs,
+      limit: 100_000,
+    }).reverse()
+    for (const episode of episodes) {
+      if (episode.compressed) {
+        compressedSkipped++
+        continue
+      }
+      const hits = episode.metadata.hits
+      if (!Array.isArray(hits)) continue
+      const ranked = hits
+        .filter((hit): hit is Record<string, unknown> => typeof hit === "object" && hit !== null)
+        .sort((a, b) => ((a.rank as number) ?? 0) - ((b.rank as number) ?? 0))
+      for (const hit of ranked) {
+        const entry = typeof hit.id === "string" ? byId.get(hit.id) : undefined
+        if (!entry || entry.recalls.length >= RECALL_CAP) continue
+        const outcome: TimelineRecall["outcome"] =
+          hit.useful === true
+            ? "useful"
+            : hit.useless === true
+              ? "useless"
+              : hit.used === true
+                ? "used"
+                : "unlabeled"
+        entry.recalls.push({
+          at: episode.createdAt,
+          query: episode.content,
+          rank: typeof hit.rank === "number" ? hit.rank : 0,
+          branch: typeof hit.branch === "string" ? hit.branch : "fts",
+          outcome,
+        })
+      }
+    }
+    return { decisions: entries, compressedSkipped }
   }
 
   updateMemory(id: string, patch: UpdateMemoryInput): Memory | null {
