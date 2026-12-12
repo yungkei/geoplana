@@ -68,9 +68,11 @@ export interface Episode {
 //
 // Array inputs carry a .max() cap: unbounded arrays let one oversized
 // client submission exhaust memory during validation (one issue object
-// per failing element - GHSA-mrhx-c7xc-m3w5; no zod 3.x patch exists,
-// see docs/SECURITY.md). The caps are generous protocol bounds, not
-// feature limits: 32 tags/namespaces, 6 = the full memory-type enum.
+// per failing element - GHSA-mrhx-c7xc-m3w5; root-fixed by the zod 4
+// migration in 1.3.0, the caps stay as defense-in-depth - bounded
+// inputs are the project's philosophy, see docs/SECURITY.md). The
+// caps are generous protocol bounds, not feature limits: 32
+// tags/namespaces, 6 = the full memory-type enum.
 // ---------------------------------------------------------------------------
 
 export const SaveMemoryInputSchema = z.object({
@@ -79,7 +81,7 @@ export const SaveMemoryInputSchema = z.object({
   content: z.string().min(1),
   summary: z.string().optional(),
   tags: z.array(z.string()).max(32).default([]),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   importance: z.number().min(0).max(1).default(0.5),
   pinned: z.boolean().default(false),
   supersedes: z.string().optional().describe("id of an existing memory this one replaces"),
@@ -92,7 +94,7 @@ export const UpdateMemoryInputSchema = z.object({
   summary: z.string().nullable().optional(),
   type: MemoryTypeSchema.optional(),
   tags: z.array(z.string()).max(32).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   importance: z.number().min(0).max(1).optional(),
   pinned: z.boolean().optional(),
 })
@@ -136,7 +138,7 @@ export const CaptureInputSchema = z.object({
   sessionId: z.string().optional(),
   kind: EpisodeKindSchema,
   content: z.string().min(1),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   extract: z.boolean().default(true).describe("run structured extraction into memories"),
 })
 export type CaptureInput = z.input<typeof CaptureInputSchema>
