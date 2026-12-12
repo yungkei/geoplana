@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { Geoplana } from "../src/core/geoplana.js"
+import { detectCooccurringConflicts } from "../src/core/similarity.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
 
@@ -97,6 +98,49 @@ describe("conflict detection & resolution", () => {
     }).memory
     p.memories.resolve({ newId: b.id, oldId: a.id, action: "keep-both" })
     expect(p.memories.list({ namespaces: ["global"] })).toHaveLength(2)
+  })
+
+  it("keep-both records a suppression ledger on both memories", () => {
+    const p = makeGeoplana()
+    const a = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Memcached，运维更熟悉",
+    }).memory
+    const b = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Valkey，部署更简单",
+    }).memory
+    p.memories.resolve({ newId: b.id, oldId: a.id, action: "keep-both" })
+    const a2 = p.memories.get(a.id)!
+    const b2 = p.memories.get(b.id)!
+    expect(a2.metadata.conflictSilencedWith).toContain(b.id)
+    expect(b2.metadata.conflictSilencedWith).toContain(a.id)
+    // both detectors skip the adjudicated pair from now on
+    expect(detectCooccurringConflicts([a2, b2]).size).toBe(0)
+  })
+
+  it("suppression is pair-level: a new similar memory is still reported", () => {
+    const p = makeGeoplana()
+    const a = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Memcached，运维更熟悉",
+    }).memory
+    const b = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Valkey，部署更简单",
+    }).memory
+    p.memories.resolve({ newId: b.id, oldId: a.id, action: "keep-both" })
+    // a third, never-adjudicated claim against the same neighborhood
+    const c = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Redis Cluster，扩展更灵活",
+    })
+    expect(c.conflicts.length).toBeGreaterThan(0)
   })
 
   it("resolve throws for unknown ids", () => {

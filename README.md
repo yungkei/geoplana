@@ -26,7 +26,7 @@ Like the planarian worm (named for *Geoplana*, the land planarian genus): even w
 When a long coding session hits the context limit, agents compact history into an LLM summary — and research ([Compact-Bench](https://arxiv.org/abs/2610.31710)) shows LLM summaries retain at most **~16%** of the structured details that recur in later requests. When the session ends, everything not written down is gone entirely. geoplana closes both gaps:
 
 - **Before compaction**, the full transcript is snapshotted into a lossless archive — nothing is ever summarized away. Independent work on a plain-text log plus search reached **95–97%** recall vs **≤21%** for lossy baselines ([GrepMem](https://arxiv.org/abs/2611.25123))
-- **Structured extraction** (deterministic rules, not LLM summaries) additionally curates the details worth keeping: in the same benchmark, plain mechanical extraction retained ~**79%** of recurring details — paths, commit IDs, error types, URLs, config values — versus ~16% for LLM summaries (**~5×**)
+- **Structured extraction** (deterministic rules, not LLM summaries) additionally curates the details worth keeping: in the same Compact-Bench study, plain mechanical extraction retained ~**79%** of recurring details — paths, commit IDs, error types, URLs, config values — versus ~16% for LLM summaries (**~5×**)
 - **Cross-session, cross-agent**: the same memory follows you from opencode to claude code to any MCP-compatible agent — and it survives model switches too
 
 **Built to be trusted with years of memories.**
@@ -219,7 +219,7 @@ geoplana migrate             # apply
 | `autoGc`         | Run GC automatically when the MCP server starts                                  |
 | `metrics.queryLog` | Log every search as evidence (query, namespaces, branch-tagged hits) for the recall quality report; `false` disables it |
 
-Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=1` (opencode per-turn recall), `GEOPLANA_DEBUG=1` (debug logs).
+Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=0` (disable opencode per-turn recall; on by default), `GEOPLANA_DEBUG=1` (debug logs).
 
 ## Use as a library
 
@@ -243,10 +243,24 @@ geoplana.close()
 
 All core services are typed and exported: `memories` / `search` / `capture` / `context` / `retention`. To plug in a custom storage engine, implement the `Storage` interface and pass it to the `Geoplana` constructor.
 
+## Quality evaluation
+
+### Recall quality (bilingual benchmark)
+
+A self-built bilingual benchmark, run locally on one machine: 50 synthetic memories, 40 cases x 4 query variants = 160 queries. geoplana runs its own deterministic retrieval - no embedding model, no LLM extraction step - so the table reflects the retrieval quality you get out of the box.
+
+recall@k is the share of queries whose expected memory appears within the top k results (any one expected memory in the top k counts as a hit). The four variant columns are recall@1; the overall columns report k = 1, 3, 5 and 10. The four variants probe different query styles: *same-language* asks in the language the memory was written in, *cross-language* asks in the other language, *colloquial zh* uses spoken-style Chinese, and *paraphrase* rewords the original question. The whole corpus is synthetic.
+
+| system | same-language | cross-language | colloquial zh | paraphrase | overall recall@1 | overall recall@3 | overall recall@5 | overall recall@10 |
+|---|---|---|---|---|---|---|---|---|
+| geoplana | 100.0 | 77.5 | 82.5 | 92.5 | 88.1 | 96.9 | 98.8 | 100.0 |
+
+Version: geoplana 1.2.2.
+
 ## Development
 
 ```bash
-npm test            # unit tests
+npm test            # test suite
 npm run typecheck   # type checking
 npm run lint        # biome lint + format check
 npm run check:i18n  # CLI/i18n guard

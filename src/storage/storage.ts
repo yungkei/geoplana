@@ -108,6 +108,15 @@ export interface Storage {
   touchMemory(id: string): void
   bumpImportance(id: string, delta: number): void
   searchMemories(query: string, filter: MemoryFilter): SearchRow[]
+  /**
+   * capture-order neighbours of a memory within its own namespace: the
+   * rows inserted immediately before and after it. Insertion order is
+   * the conversation's own order for dialogue-derived stores (uuidv7 ids
+   * are time-ordered in production), so the neighbours form the context
+   * ring around a hit - an answer turn usually sits one row away from
+   * the question-echo turn that matches the query lexically.
+   */
+  getAdjacentMemories(id: string): { prev: Memory | null; next: Memory | null }
 
   // -- episodes ------------------------------------------------------------
   insertEpisode(episode: Episode): void

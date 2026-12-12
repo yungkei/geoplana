@@ -65,6 +65,12 @@ export interface Episode {
 
 // ---------------------------------------------------------------------------
 // Inputs (zod-validated at every interface boundary: MCP / HTTP / CLI)
+//
+// Array inputs carry a .max() cap: unbounded arrays let one oversized
+// client submission exhaust memory during validation (one issue object
+// per failing element - GHSA-mrhx-c7xc-m3w5; no zod 3.x patch exists,
+// see docs/SECURITY.md). The caps are generous protocol bounds, not
+// feature limits: 32 tags/namespaces, 6 = the full memory-type enum.
 // ---------------------------------------------------------------------------
 
 export const SaveMemoryInputSchema = z.object({
@@ -72,7 +78,7 @@ export const SaveMemoryInputSchema = z.object({
   type: MemoryTypeSchema,
   content: z.string().min(1),
   summary: z.string().optional(),
-  tags: z.array(z.string()).default([]),
+  tags: z.array(z.string()).max(32).default([]),
   metadata: z.record(z.unknown()).default({}),
   importance: z.number().min(0).max(1).default(0.5),
   pinned: z.boolean().default(false),
@@ -85,7 +91,7 @@ export const UpdateMemoryInputSchema = z.object({
   content: z.string().min(1).optional(),
   summary: z.string().nullable().optional(),
   type: MemoryTypeSchema.optional(),
-  tags: z.array(z.string()).optional(),
+  tags: z.array(z.string()).max(32).optional(),
   metadata: z.record(z.unknown()).optional(),
   importance: z.number().min(0).max(1).optional(),
   pinned: z.boolean().optional(),
@@ -94,11 +100,15 @@ export type UpdateMemoryInput = z.input<typeof UpdateMemoryInputSchema>
 
 export const SearchInputSchema = z.object({
   query: z.string().min(1),
-  namespaces: z.array(z.string()).optional().describe("filter to these namespaces; omitted = all"),
-  types: z.array(MemoryTypeSchema).optional(),
-  tags: z.array(z.string()).optional(),
+  namespaces: z
+    .array(z.string())
+    .max(32)
+    .optional()
+    .describe("filter to these namespaces; omitted = all"),
+  types: z.array(MemoryTypeSchema).max(6).optional(),
+  tags: z.array(z.string()).max(32).optional(),
   /** soft-relevant memory types: boosted in ranking, never filtered out */
-  boostTypes: z.array(MemoryTypeSchema).optional(),
+  boostTypes: z.array(MemoryTypeSchema).max(6).optional(),
   limit: z.number().int().min(1).max(100).default(10),
   includeEpisodes: z.boolean().default(true),
   includeSuperseded: z.boolean().default(false),
@@ -132,7 +142,7 @@ export const CaptureInputSchema = z.object({
 export type CaptureInput = z.input<typeof CaptureInputSchema>
 
 export const ContextInputSchema = z.object({
-  namespaces: z.array(z.string()).min(1).describe("e.g. ['global', 'project:/repo']"),
+  namespaces: z.array(z.string()).min(1).max(32).describe("e.g. ['global', 'project:/repo']"),
   maxItems: z.number().int().min(1).max(100).default(20),
   includePinned: z.boolean().default(true),
   includeRecent: z.boolean().default(true),
@@ -154,10 +164,13 @@ export interface SearchHit {
   /**
    * which storage branch produced this candidate: "fts" = the trigram
    * index, "like" = the supplementary LIKE branch (the only branch that
-   * can match a two-character word). The share of "like" hits tells
-   * whether the fallback earns its keep.
+   * can match a two-character word), "ctx" = the context ring (a
+   * capture-order neighbour of a strong hit, surfaced at a discounted
+   * score rather than matched). The share of "like" hits tells
+   * whether the fallback earns its keep; the share of "ctx" hits shows
+   * how often recall leans on conversational adjacency.
    */
-  branch?: "fts" | "like"
+  branch?: "fts" | "like" | "ctx"
   /**
    * the kind of namespace the hit lives in (never the raw path). The
    * share of session-scoped hits at top ranks is the evidence for/against

@@ -110,4 +110,46 @@ describe("read-time co-occurrence annotation", () => {
     const conflicts = detectCooccurringConflicts([a, b])
     expect(conflicts.size).toBe(0)
   })
+
+  it("adjudicated keep-both pairs are never flagged again", () => {
+    const p = makeGeoplana()
+    const a = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Memcached，运维更熟悉",
+      importance: 0.9,
+    }).memory
+    const b = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Valkey，部署更简单",
+      importance: 0.9,
+    }).memory
+    p.memories.resolve({ newId: b.id, oldId: a.id, action: "keep-both" })
+    const bundle = p.context.build({ namespaces: ["global"] })
+    expect(bundle.text).not.toContain("⚠️")
+    expect(bundle.items.every((i) => !i.possibleConflictWith)).toBe(true)
+    // no nag, no disturbance metric either
+    expect(p.storage.metricsSince(Date.now() - 60_000, "conflict:read-flag")).toHaveLength(0)
+  })
+
+  it("records the read-flag metric when a pair is flagged", () => {
+    const p = makeGeoplana()
+    p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Memcached，运维更熟悉",
+      importance: 0.9,
+    })
+    p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Valkey，部署更简单",
+      importance: 0.9,
+    })
+    p.context.build({ namespaces: ["global"] })
+    expect(
+      p.storage.metricsSince(Date.now() - 60_000, "conflict:read-flag").length,
+    ).toBeGreaterThan(0)
+  })
 })

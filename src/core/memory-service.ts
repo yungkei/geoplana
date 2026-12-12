@@ -16,7 +16,14 @@ import {
 } from "../types.js"
 import { extractorNameForTag, SUSPENSION } from "./extractors.js"
 import { setExtractorSuspended } from "./params.js"
-import { CONFLICT_OVERLAP, NEAR_DUP_OVERLAP, overlapCoefficient, shingles } from "./similarity.js"
+import {
+  CONFLICT_OVERLAP,
+  isConflictSilenced,
+  NEAR_DUP_OVERLAP,
+  overlapCoefficient,
+  SINGLE_SLOT_TYPES,
+  shingles,
+} from "./similarity.js"
 import { contentHash } from "./text.js"
 
 /**
@@ -35,9 +42,12 @@ export class MemoryService {
    * importance is bumped and the existing record is returned.
    * `supersedes` marks the old memory as replaced (kept for history).
    *
-   * When similar memories of the same type exist in the namespace, they are
-   * returned as `conflicts` — nothing is overwritten automatically; the
-   * caller (agent) should present them to the user and call resolve().
+   * When similar memories of the same single-slot type exist in the
+   * namespace, they are returned as `conflicts` — nothing is overwritten
+   * automatically; the caller (agent) should present genuine
+   * contradictions to the user and call resolve(). Non-slot types
+   * (context/error/fact) never conflict, and a pair the user already
+   * adjudicated with keep-both is suppressed (docs: CONFLICT-PRECISION).
    */
   save(input: SaveMemoryInput): {
     memory: Memory
@@ -103,6 +113,11 @@ export class MemoryService {
    * behavior reported every FTS neighbor as a conflict - measured on the
    * real store, every resolution of those reports was keep-both, i.e. a
    * false positive. Now:
+   *  - single-slot types only (docs: CONFLICT-PRECISION F2): a conflict
+   *    means two memories claiming one slot; context/error/fact are
+   *    observations, so template-like neighbors (compaction snapshots,
+   *    repeated error snippets) never reach the agent
+   *  - adjudicated keep-both pairs are suppressed (F1)
    *  - overlap >= NEAR_DUP_OVERLAP: auto-supersede (restatement replaced)
    *  - overlap >= CONFLICT_OVERLAP: genuine conflict candidate
    *  - below: lexical neighbor only, not reported
@@ -119,6 +134,8 @@ export class MemoryService {
       if (row.id === memory.id) continue
       const m = this.storage.getMemory(row.id)
       if (!m) continue
+      if (!SINGLE_SLOT_TYPES.has(m.type)) continue
+      if (isConflictSilenced(memory, m)) continue
       const overlap = overlapCoefficient(newShingles, shingles(m.content))
       if (overlap >= NEAR_DUP_OVERLAP) {
         // near-duplicate restatement: the new memory supersedes the old.
@@ -166,7 +183,9 @@ export class MemoryService {
         this.storage.deleteMemory(parsed.newId)
         break
       case "keep-both":
-        // both stay active; nothing to change
+        // both stay active; the verdict itself ("these coexist fine") is
+        // recorded on both memories so this pair is never flagged again
+        this.silenceConflictPair(newMem, oldMem)
         break
     }
     // resolution counter per action: keep-new means the conflict was real
@@ -175,6 +194,29 @@ export class MemoryService {
     // distribution is the precision measurement of conflict detection.
     this.storage.recordMetric(`resolve:${parsed.action}`, 1)
     return { action: parsed.action, newId: parsed.newId, oldId: parsed.oldId }
+  }
+
+  /**
+   * Record a keep-both adjudication on both memories: each carries the
+   * other's id in metadata.conflictSilencedWith, FIFO-capped so metadata
+   * stays bounded (docs: CONFLICT-PRECISION F1). Nothing is deleted or
+   * deactivated - the detectors just skip exactly this pair from now on,
+   * and memory_update can clear the ledger if the content changes.
+   */
+  private silenceConflictPair(a: Memory, b: Memory): void {
+    const CAP = 32
+    for (const [self, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const current = self.metadata.conflictSilencedWith
+      const list: unknown[] = Array.isArray(current) ? [...current] : []
+      if (list.includes(other.id)) continue
+      list.push(other.id)
+      this.storage.updateMemory(self.id, {
+        metadata: { ...self.metadata, conflictSilencedWith: list.slice(-CAP) },
+      })
+    }
   }
 
   get(id: string): Memory | null {
@@ -277,7 +319,7 @@ export class MemoryService {
       const hits = found.episode.metadata.hits
       if (!Array.isArray(hits)) return
       const hit = hits[found.index] as { expansionOnly?: unknown } | null
-      if (!hit || hit.expansionOnly !== true) return
+      if (hit?.expansionOnly !== true) return
       const expansion = found.episode.metadata.expansion as { pairs?: unknown } | undefined
       if (!expansion || !Array.isArray(expansion.pairs)) return
       for (const pair of expansion.pairs) {

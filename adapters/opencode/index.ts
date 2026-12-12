@@ -145,6 +145,16 @@ interface V2PluginContext {
 // PLANARIA_DEBUG / PLANARIA_RECALL: legacy env names from before the rename
 const debugEnabled = () => Boolean(process.env.GEOPLANA_DEBUG ?? process.env.PLANARIA_DEBUG)
 
+/**
+ * Per-turn recall is ON by default: a fresh install must not silently miss
+ * the recall evidence the self-tuning gate needs (GEOPLANA_RECALL=1 to
+ * enable was opt-in, and nobody sets it). GEOPLANA_RECALL=0 opts out;
+ * PLANARIA_RECALL is the legacy name from before the rename.
+ */
+export function perTurnRecallEnabled(env: Record<string, string | undefined>): boolean {
+  return (env.GEOPLANA_RECALL ?? env.PLANARIA_RECALL) !== "0"
+}
+
 const debug = (...args: unknown[]) => {
   if (debugEnabled()) console.error("[geoplana]", ...args)
 }
@@ -240,7 +250,7 @@ function createSessionState() {
     output: { messages: Message[] },
     projectDir?: string,
   ): Promise<void> {
-    if ((process.env.GEOPLANA_RECALL ?? process.env.PLANARIA_RECALL) !== "1") return
+    if (!perTurnRecallEnabled(process.env)) return
     const userText = messageText(lastUserMessage(output.messages) ?? {})
     if (userText.length < 8) return
     const result = await runHook("recall", { sessionId, projectDir, userText })

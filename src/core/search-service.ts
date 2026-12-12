@@ -272,13 +272,20 @@ export class SearchService {
       // express - a two-character Chinese word, for instance. Without a
       // coverage floor it would enter the candidate pool and then lose
       // every ranking round, because trigram coverage is 0 for it.
+      // The floor only rescues rows whose evidence the coverage metric
+      // cannot see (matched === 0): a row that matched one incidental
+      // query token already has a measured factor, and lifting it above
+      // that measurement let single-token distractors outrank a
+      // corroborated cross-language target (measured: cross recall@1
+      // stuck at 0.65 while recall@3 was 0.925 - targets retrieved but
+      // ranked 2-5).
+      const likeFloor =
+        likeOnly(row.rank) && coverage.matched === 0
+          ? effective.likeFloorBase +
+            effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches)
+          : 0
       const factor = likeOnly(row.rank)
-        ? Math.max(
-            coverage.factor,
-            bridgeCoverage,
-            effective.likeFloorBase +
-              effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
-          )
+        ? Math.max(coverage.factor, bridgeCoverage, likeFloor)
         : Math.max(coverage.factor, bridgeCoverage)
       const expansionPenalty = expansionOnly
         ? effective.expansionOnlyPenalty +
@@ -318,13 +325,14 @@ export class SearchService {
         const base = 1 / (effective.episodeBaseDivisor + index + 1)
         const coverage = matchCoverage(episode.content, coverageTokens)
         const likeMatched = countMatches(episode.content, likeTokens)
-        const factor = likeOnly(row.rank)
-          ? Math.max(
-              coverage.factor,
-              effective.likeFloorBase +
-                effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches),
-            )
-          : coverage.factor
+        // same floor rule as memories: only rescue rows whose coverage
+        // the metric could not measure (matched === 0)
+        const likeFloor =
+          likeOnly(row.rank) && coverage.matched === 0
+            ? effective.likeFloorBase +
+              effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches)
+            : 0
+        const factor = likeOnly(row.rank) ? Math.max(coverage.factor, likeFloor) : coverage.factor
         const expansionOnly =
           expanded.added.length > 0 &&
           coverage.matched === 0 &&
@@ -353,7 +361,17 @@ export class SearchService {
         )
       : hits
 
-    const sorted = filtered.sort((a, b) => b.score - a.score)
+    // context ring: surface the capture-order neighbours of the strongest
+    // direct hits. A conversational answer often shares no words with the
+    // question - the lexically-matching turn is the question echo next to
+    // it (measured: 6 of 14 LOCOMO zeroHits had the annotated evidence
+    // turn stored immediately beside a retrieved turn). Neighbours enter
+    // at a discounted score, so a direct match always outranks its own
+    // context and the ring only ever lifts candidates the pool already
+    // considers relevant.
+    const withContext = this.addContextNeighbors(filtered, parsed, effective)
+
+    const sorted = withContext.sort((a, b) => b.score - a.score)
     const ranked = sorted.slice(0, parsed.limit)
 
     // access assurance: only hits actually surfaced count as read, not the
@@ -369,6 +387,10 @@ export class SearchService {
     const conflicts = detectCooccurringConflicts(
       ranked.filter((h) => h.memory).map((h) => h.memory!),
     )
+    // disturbance metric: how often the read-time nag actually fires -
+    // the data that decides whether session-level dedup is needed
+    // (docs: CONFLICT-PRECISION F3)
+    if (conflicts.size > 0) this.storage.recordMetric("conflict:read-flag", conflicts.size)
     for (const hit of ranked) {
       const withIds = conflicts.get(hit.id)
       if (withIds) hit.possibleConflictWith = withIds
@@ -377,6 +399,58 @@ export class SearchService {
     this.logQuery(parsed, expanded, ranked, effective, sorted)
 
     return ranked
+  }
+
+  /**
+   * Context ring: for the strongest direct hits, surface the memory
+   * inserted immediately before and after each in capture order.
+   * A neighbour already in the pool keeps max(own score, discounted
+   * parent score); one outside the pool enters with the discounted
+   * score and branch "ctx". Deterministic: parents are taken in score
+   * order, ties resolve by pool order, and each neighbour keeps the
+   * highest discount any parent grants it.
+   */
+  private addContextNeighbors(
+    hits: SearchHit[],
+    parsed: SearchInput,
+    effective: Params,
+  ): SearchHit[] {
+    if (effective.contextExpandTopK < 1 || effective.contextNeighborFactor <= 0) return hits
+    const parents = hits
+      .filter((h) => h.layer === "memory")
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.round(effective.contextExpandTopK))
+    if (parents.length === 0) return hits
+    const byId = new Map(hits.map((h) => [h.id, h]))
+    const extra: SearchHit[] = []
+    for (const parent of parents) {
+      const { prev, next } = this.storage.getAdjacentMemories(parent.id)
+      for (const neighbor of [prev, next]) {
+        if (!neighbor) continue
+        // superseded rows stay out of the ring unless the caller asked
+        // for them, mirroring the direct pool's rule
+        if (neighbor.supersededBy && !parsed.includeSuperseded) continue
+        const score = parent.score * effective.contextNeighborFactor
+        const existing = byId.get(neighbor.id)
+        if (existing) {
+          if (score > existing.score) existing.score = score
+          continue
+        }
+        const hit: SearchHit = {
+          layer: "memory",
+          id: neighbor.id,
+          score,
+          snippet: makeSnippet(neighbor.content, parsed.query),
+          memory: neighbor,
+          branch: "ctx",
+          nsKind: namespaceKind(neighbor.namespace),
+          expansionOnly: false,
+        }
+        byId.set(neighbor.id, hit)
+        extra.push(hit)
+      }
+    }
+    return extra.length > 0 ? [...hits, ...extra] : hits
   }
 }
 

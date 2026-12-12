@@ -25,7 +25,11 @@ export const PARAM_SPEC = {
   fetchCap: { def: 600, min: 100, max: 2000, step: 100 },
   importanceWeight: { def: 0.5, min: 0.1, max: 1.0, step: 0.1 },
   recencyHalfLifeDays: { def: 30, min: 7, max: 180, step: 7 },
-  memoryBaseDivisor: { def: 60, min: 10, max: 200, step: 10 },
+  // measured finding #3: 60 under-weighted the storage-side pool order
+  // (bm25 + LIKE insertion); 30 sharpens rank differentiation and lifted
+  // bilingual overall recall@1 from 0.813 to 0.881 with recall@3 at 0.975
+  // (docs/cross-sweep.ts sweep, 2026-12-08)
+  memoryBaseDivisor: { def: 30, min: 10, max: 200, step: 10 },
   episodeBaseDivisor: { def: 120, min: 60, max: 400, step: 20 },
   // measured finding #2: 0.5 loses to recency+importance; bounds let the
   // optimizer explore a stricter penalty
@@ -36,6 +40,17 @@ export const PARAM_SPEC = {
   // a cross-language target matching three bridged forms does not
   bridgeFullCredit: { def: 3, min: 1, max: 6, step: 1 },
   intentBoost: { def: 1.5, min: 1.0, max: 2.5, step: 0.1 },
+  // context ring: a capture-order neighbour of a strong hit scores at
+  // this fraction of the parent's score. Measured: 6 of 14 LOCOMO
+  // zeroHits had the annotated evidence turn stored immediately beside a
+  // retrieved turn (the question-echo turn matches the query, the answer
+  // shares no words with it). 0.5 is the two-track optimum from
+  // docs/ring-sweep.ts: LOCOMO misses 14 -> 9 with recall@10 +12.5pts,
+  // while bilingual recall@3 gives up only 0.6pts (0.975 -> 0.969);
+  // 0.8 rescued the same LOCOMO cases but pushed bilingual @3 to 0.931
+  contextNeighborFactor: { def: 0.5, min: 0.0, max: 1.0, step: 0.05 },
+  // how many top-ranked hits get their neighbours surfaced (0 = ring off)
+  contextExpandTopK: { def: 3, min: 0, max: 10, step: 1 },
   likeFloorBase: { def: 0.25, min: 0.1, max: 0.6, step: 0.05 },
   likeFloorSlope: { def: 0.75, min: 0.2, max: 1.0, step: 0.1 },
   likeFloorMatches: { def: 3, min: 1, max: 10, step: 1 },

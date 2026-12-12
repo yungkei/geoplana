@@ -177,6 +177,10 @@ function memoryFilterSql(
 export class SqliteStorage implements Storage {
   constructor(readonly db: Database.Database) {}
 
+  /** prepared once: the optimizer's replay hammers getAdjacentMemories */
+  private adjacentPrevStmt?: Database.Statement
+  private adjacentNextStmt?: Database.Statement
+
   close(): void {
     this.db.close()
   }
@@ -220,6 +224,29 @@ export class SqliteStorage implements Storage {
       | MemoryRow
       | undefined
     return row ? rowToMemory(row) : null
+  }
+
+  getAdjacentMemories(id: string): { prev: Memory | null; next: Memory | null } {
+    // rowid = insertion order: for dialogue-derived stores that is the
+    // conversation's own turn order (uuidv7 ids are time-ordered in
+    // production, but bench corpora carry semantic ids whose lexicographic
+    // order lies - "D1:10" sorts before "D1:2"). Statements are prepared
+    // once: the optimizer's replay runs hundreds of searches through here.
+    this.adjacentPrevStmt ??= this.db.prepare(
+      `SELECT * FROM memories
+        WHERE namespace = (SELECT namespace FROM memories WHERE id = ?)
+          AND rowid < (SELECT rowid FROM memories WHERE id = ?)
+        ORDER BY rowid DESC LIMIT 1`,
+    )
+    this.adjacentNextStmt ??= this.db.prepare(
+      `SELECT * FROM memories
+        WHERE namespace = (SELECT namespace FROM memories WHERE id = ?)
+          AND rowid > (SELECT rowid FROM memories WHERE id = ?)
+        ORDER BY rowid ASC LIMIT 1`,
+    )
+    const prev = (this.adjacentPrevStmt.get(id, id) as MemoryRow | undefined) ?? null
+    const next = (this.adjacentNextStmt.get(id, id) as MemoryRow | undefined) ?? null
+    return { prev: prev ? rowToMemory(prev) : null, next: next ? rowToMemory(next) : null }
   }
 
   updateMemory(id: string, patch: UpdateMemoryInput): Memory | null {

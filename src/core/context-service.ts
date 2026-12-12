@@ -63,6 +63,10 @@ export class ContextService {
 
     // read-time annotation: mark co-surfacing conflicting memories
     const conflicts = detectCooccurringConflicts(picked)
+    // same disturbance metric as search (docs: CONFLICT-PRECISION F3):
+    // the bundle is the once-per-session surface, so its flag rate is the
+    // nag frequency users actually feel
+    if (conflicts.size > 0) this.storage.recordMetric("conflict:read-flag", conflicts.size)
 
     const lines = picked.map((m) => {
       const label = TYPE_LABELS[m.type] ?? m.type

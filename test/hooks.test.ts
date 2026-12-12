@@ -40,17 +40,24 @@ describe("universal hook handler", () => {
 
   it("recall captures the user message and returns relevant memories", () => {
     const p = makeGeoplana()
-    p.memories.save({
+    const saved = p.memories.save({
       namespace: "global",
       type: "decision",
       content: "缓存方案确定为 Valkey 而非 Memcached",
       importance: 0.8,
-    })
+    }).memory
     const result = handleEvent(p, "recall", {
       sessionId: "s1",
       userText: "缓存方案确定的方案是什么来着？",
     })
     expect(result.text).toContain("geoplana-recall")
+    // the id rides along: without it the agent cannot call memory_feedback
+    // on an injected hit, so the query never gets a useful/useless label
+    expect(result.text).toContain(`(id: ${saved.id})`)
+    // and the label path end to end: feedback credits the recall query that
+    // surfaced the memory - the write-back the evidence gate counts
+    const feedback = p.memories.feedback({ id: saved.id, useful: true })
+    expect(feedback.creditedRank).not.toBeNull()
     // user message itself was archived as an episode
     const episodes = p.storage.listEpisodes({ sessionId: "s1" })
     expect(episodes.some((e) => e.content.includes("缓存方案"))).toBe(true)

@@ -175,7 +175,10 @@ describe("optimizer gates", () => {
     // dry-run writes nothing
     const { params } = resolveParams(storage)
     expect(params.recencyHalfLifeDays).toBe(30)
-  })
+    // two full optimize runs, each replaying hundreds of candidate
+    // searches: comfortably over the default 5s when the suite runs
+    // in parallel, so this test carries its own timeout
+  }, 15_000)
 
   it("writes params and a report row on apply, and reset restores defaults", () => {
     seedLabeledEvidence()

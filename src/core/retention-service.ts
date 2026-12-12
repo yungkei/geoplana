@@ -267,6 +267,7 @@ export class RetentionService {
       totalHits += hits.length
       let likeCount = 0
       let expansionOnlyCount = 0
+      let branchHits = 0
       for (const hit of hits) {
         if (typeof hit !== "object" || hit === null) continue
         const entry = hit as {
@@ -275,6 +276,12 @@ export class RetentionService {
           expansionOnly?: unknown
           rank?: unknown
         }
+        // the context ring is not retrieval evidence: a neighbour was
+        // surfaced because a strong hit sits next to it, not because any
+        // branch matched it. Rescue rates are computed over direct
+        // (fts/like) hits only, or every ringed query would dilute them.
+        if (entry.branch === "ctx") continue
+        branchHits++
         if (entry.branch === "like") likeCount++
         if (entry.expansionOnly === true) expansionOnlyCount++
         const kind = typeof entry.nsKind === "string" ? entry.nsKind : "other"
@@ -284,9 +291,9 @@ export class RetentionService {
         }
       }
       if (likeCount > 0) likeTouched++
-      if (likeCount === hits.length) likeRescued++
+      if (branchHits > 0 && likeCount === branchHits) likeRescued++
       if (expansionOnlyCount > 0) expansionTouched++
-      if (expansionOnlyCount === hits.length) expansionRescued++
+      if (branchHits > 0 && expansionOnlyCount === branchHits) expansionRescued++
     }
 
     const counts = new Map<string, number>()

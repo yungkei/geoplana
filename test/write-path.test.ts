@@ -96,6 +96,43 @@ describe("conflict precision", () => {
     expect(second.merged).toBe(true)
     expect(second.memory.id).toBe(first.memory.id)
   })
+
+  it("never reports non-slot types (compaction snapshots are noise, not conflicts)", () => {
+    p.memories.save({
+      namespace: "global",
+      type: "context",
+      content:
+        "Compaction snapshot (session s1, ~1041 tokens). Full transcript archived in episode e1.",
+      importance: 0.7,
+    })
+    const second = p.memories.save({
+      namespace: "global",
+      type: "context",
+      content:
+        "Compaction snapshot (session s1, ~1053 tokens). Full transcript archived in episode e2.",
+      importance: 0.7,
+    })
+    expect(second.conflicts).toHaveLength(0)
+  })
+
+  it("near-dup auto-supersede applies to slot types only", () => {
+    const first = p.memories.save({
+      namespace: "global",
+      type: "context",
+      content: "session state: the wizard is on step 3 of the deploy flow",
+      importance: 0.7,
+    })
+    const second = p.memories.save({
+      namespace: "global",
+      type: "context",
+      content: "session state: the wizard is on step 3 of the deploy flow now",
+      importance: 0.7,
+    })
+    expect(second.conflicts).toHaveLength(0)
+    // context restatements are observations, not slot claims: kept side by side
+    expect(storage.getMemory(first.memory.id)?.supersededBy).toBeNull()
+    expect(storage.getMemory(second.memory.id)?.supersededBy).toBeNull()
+  })
 })
 
 describe("approval-flow extraction", () => {

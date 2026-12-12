@@ -47,8 +47,9 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
       description:
         "Store a memory (fact/preference/decision/context/instruction/error). " +
         "Duplicates merge automatically; use `supersedes` to replace an outdated memory. " +
-        "If the result contains `conflicts`, present them to the user and let " +
-        "them decide, then call memory_resolve with their choice. " +
+        "If the result contains `conflicts`, present them only when the values " +
+        "actually contradict each other, then call memory_resolve with the " +
+        "user's choice; topical overlap alone is not a conflict. " +
         "namespace is optional: omit it and the server picks the scope that " +
         "matches the type (global for instructions, this project otherwise).",
       inputSchema: {
@@ -116,9 +117,10 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     {
       description: "List memories, optionally filtered by namespace/type.",
       inputSchema: {
-        namespaces: z.array(z.string()).optional(),
+        namespaces: z.array(z.string()).max(32).optional(),
         types: z
           .array(z.enum(["fact", "preference", "decision", "context", "instruction", "error"]))
+          .max(6)
           .optional(),
         includeSuperseded: z.boolean().default(false),
         limit: z.number().int().min(1).max(200).default(50),

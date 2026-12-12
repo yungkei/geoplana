@@ -26,7 +26,7 @@
 一是**会话内**：上下文塞满时，agent 把历史压缩成 LLM 摘要——研究（[Compact-Bench](https://arxiv.org/abs/2610.31710)）表明，LLM 摘要最多只保留 **~16%** 的结构化细节（后续请求中还会再出现的那些）。二是**会话间**：会话一结束，没写下来的东西全部消失。geoplana 把两个断点都接上：
 
 - **压缩前**，完整对话快照无损归档——没有任何内容被"摘要"掉。独立研究中，"纯文本日志 + 检索"方案的召回准确率达 **95–97%**，而有损基线最高只有 **21%**（[GrepMem](https://arxiv.org/abs/2611.25123)）
-- **结构化提取**（确定性规则，而非 LLM 摘要）额外提炼值得保留的细节：同一基准中，纯机械提取保留了约 **79%** 的此类结构化细节——路径、提交 ID、错误类型、URL、配置项——而 LLM 摘要约 16%（约 **5 倍**）
+- **结构化提取**（确定性规则，而非 LLM 摘要）额外提炼值得保留的细节：同一 Compact-Bench 研究中，纯机械提取保留了约 **79%** 的此类结构化细节——路径、提交 ID、错误类型、URL、配置项——而 LLM 摘要约 16%（约 **5 倍**）
 - **跨会话、跨 agent**：同一份记忆跟着你从 opencode 到 claude code 到任何 MCP 兼容 agent，切换模型也不丢
 
 **为承载多年记忆而建，值得信赖。**
@@ -219,7 +219,7 @@ geoplana migrate             # 执行
 | `autoGc`         | MCP server 启动时自动执行 GC                          |
 | `metrics.queryLog` | 把每次搜索记录为证据（查询、namespace、带分支标签的命中），供召回质量报告使用；`false` 关闭 |
 
-环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=1`（opencode 每轮自动召回）、`GEOPLANA_DEBUG=1`（调试日志）。
+环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=0`（关闭 opencode 每轮自动召回；默认开启）、`GEOPLANA_DEBUG=1`（调试日志）。
 
 ## 作为库使用
 
@@ -243,10 +243,24 @@ geoplana.close()
 
 全部核心服务均有类型导出：`memories` / `search` / `capture` / `context` / `retention`。如需自定义存储引擎，实现 `Storage` 接口并传入 `Geoplana` 构造函数即可。
 
+## 质量评测
+
+### 召回质量（双语基准）
+
+自建双语基准，同一台机器本地运行：50 条虚构记忆，40 个用例 x 4 种查询变体 = 160 次查询。geoplana 运行自己的确定性检索——不使用 embedding 模型、没有 LLM 抽取环节——表中数字就是 geoplana 开箱即用的检索表现。
+
+recall@k 是"期望记忆出现在前 k 个结果中的查询占比"（前 k 中命中任一条期望记忆即计为命中）。四个变体列均为 recall@1；右侧总体列分别给出 k = 1、3、5、10。四种变体探测不同的查询风格：*同语言*用记忆写入的语言提问，*跨语言*用另一种语言提问，*中文口语*用口语化中文提问，*改写*换一种说法问原问题。整份语料均为虚构内容。
+
+| 系统 | 同语言 | 跨语言 | 中文口语 | 改写 | 总 recall@1 | 总 recall@3 | 总 recall@5 | 总 recall@10 |
+|---|---|---|---|---|---|---|---|---|
+| geoplana | 100.0 | 77.5 | 82.5 | 92.5 | 88.1 | 96.9 | 98.8 | 100.0 |
+
+版本：geoplana 1.2.2。
+
 ## 开发
 
 ```bash
-npm test            # 单元测试
+npm test            # 测试套件
 npm run typecheck   # 类型检查
 npm run lint        # biome 规范检查
 npm run check:i18n  # 国际化守卫

@@ -37,7 +37,7 @@ export function overlapCoefficient(a: Set<string>, b: Set<string>): number {
 }
 
 /** types where two similar active memories usually contradict each other */
-const SINGLE_SLOT_TYPES: ReadonlySet<MemoryType> = new Set([
+export const SINGLE_SLOT_TYPES: ReadonlySet<MemoryType> = new Set([
   "decision",
   "preference",
   "instruction",
@@ -68,6 +68,23 @@ export const NEAR_DUP_OVERLAP = 0.85
 export const CONFLICT_OVERLAP = 0.25
 
 /**
+ * Suppression ledger (docs: CONFLICT-PRECISION F1). When the user
+ * adjudicates a pair with keep-both, that verdict IS "these coexist fine" -
+ * recorded by both memories carrying each other's id in
+ * `metadata.conflictSilencedWith`, so neither detector ever reports the
+ * pair again. Pair-level and checked in both directions: a never-
+ * adjudicated pair is still reported, and a brand-new memory carries no
+ * ledger until it is itself adjudicated.
+ */
+export function isConflictSilenced(a: Memory, b: Memory): boolean {
+  const fromA = a.metadata.conflictSilencedWith
+  const fromB = b.metadata.conflictSilencedWith
+  return (
+    (Array.isArray(fromA) && fromA.includes(b.id)) || (Array.isArray(fromB) && fromB.includes(a.id))
+  )
+}
+
+/**
  * Given a result set, return a map of memory id -> ids it conflicts with.
  * Cheap (shingle Jaccard over the small in-memory set, no extra DB queries).
  */
@@ -88,6 +105,7 @@ export function detectCooccurringConflicts(memories: Memory[]): Map<string, stri
       const b = candidates[j]!
       if (a.namespace !== b.namespace) continue
       if (a.type !== b.type) continue
+      if (isConflictSilenced(a, b)) continue
       if (overlapCoefficient(shingleSets[i]!, shingleSets[j]!) >= COOCCURRENCE_THRESHOLD) {
         add(a.id, b.id)
         add(b.id, a.id)
