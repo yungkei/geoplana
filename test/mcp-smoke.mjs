@@ -67,7 +67,13 @@ const hits = await call("memory_search", {
   query: "JSON 接口",
   includeEpisodes: false,
 })
-check("search finds seeded memory", hits.length === 1)
+// the top hit must be the seeded memory itself; extra hits are allowed:
+// the context ring surfaces capture-order neighbours of a strong hit at
+// a discounted score (branch "ctx"), so an exact length of 1 is stale
+check(
+  "search finds seeded memory",
+  hits.length >= 1 && hits[0]?.memory?.content === "接口返回统一使用 JSON 格式",
+)
 
 const fb = await call("memory_feedback", { id: hits[0].id, useful: true })
 check("feedback credits the search that surfaced the memory", fb.creditedRank === 1)
