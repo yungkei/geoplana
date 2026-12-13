@@ -186,6 +186,30 @@ if (installCmd.code !== 0 && /Unknown command/.test(installCmd.err)) {
   console.log("FAIL  install rejected: convention violated")
 }
 
+// --- report umbrella --------------------------------------------------------------
+await check("report (default timeline) json", ["report", "--json"], (out) =>
+  Array.isArray(jsonOut(out).decisions) || "default timeline report broken")
+await check("report --type flow sessions json", ["report", "--type", "flow", "--json"], (out) =>
+  jsonOut(out).mode === "sessions" || "flow sessions report broken")
+const badType = await run(["report", "--type", "bogus"])
+if (badType.code === 2 && /unknown report type/.test(badType.err)) {
+  passed++
+  console.log("  OK  report invalid type -> exit 2 with clear error")
+} else {
+  failed++
+  failures.push("report invalid type")
+  console.log("FAIL  report invalid type: unexpected handling")
+}
+const badFlag = await run(["report", "--type", "timeline", "--session", "abc"])
+if (badFlag.code === 2 && /only applies to --type flow/.test(badFlag.err)) {
+  passed++
+  console.log("  OK  report validates flags per type")
+} else {
+  failed++
+  failures.push("report flag validation")
+  console.log("FAIL  report flag validation: unexpected handling")
+}
+
 // --- error paths ----------------------------------------------------------------
 const unknown = await run(["nosuchcmd"])
 if (unknown.code !== 0 && /Unknown command/.test(unknown.err)) {

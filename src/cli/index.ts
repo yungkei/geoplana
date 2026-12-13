@@ -293,7 +293,8 @@ const stats = defineCommand({
         quality: p.retention.qualityReport(days),
         optimizer: p.optimizer.status(days),
         // aggregate health vs drill-down: point at the report family
-        drillDown: "geoplana timeline (per-decision) | geoplana flow --session <id> (per-session)",
+        drillDown:
+          "geoplana report --type timeline (per-decision) | geoplana report --type flow --session <id> (per-session)",
       }
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
@@ -321,6 +322,41 @@ const stats = defineCommand({
       })
     }),
 })
+
+async function runTimeline(args: {
+  days?: string
+  limit?: string
+  all?: boolean
+  json?: boolean
+  html?: boolean
+  output?: string
+  view?: string
+}): Promise<void> {
+  return withGeoplana((p) => {
+    const days = args.days ? Number(args.days) : 30
+    const limit = args.limit ? Number(args.limit) : 20
+    const sinceMs = Date.now() - days * 86_400_000
+    const result = p.storage.decisionTimeline({
+      sinceMs,
+      limit,
+      includeSuperseded: args.all === true,
+    })
+    const queryLog = loadConfig().metrics.queryLog !== false
+    if (args.html) {
+      const html = renderTimelineHtml(result, {
+        days,
+        queryLog,
+        view: args.view === "dev" ? "dev" : "user",
+      })
+      const outputPath = resolvePath(args.output ?? "geoplana-timeline.html")
+      writeFileSync(outputPath, html, "utf8")
+      process.stdout.write(`HTML report written to ${outputPath}\n`)
+      return
+    }
+    if (args.json) return print(timelineJson(result, days, sinceMs))
+    process.stdout.write(renderTimeline(result, { days, queryLog }))
+  })
+}
 
 const timeline = defineCommand({
   meta: {
@@ -350,31 +386,7 @@ const timeline = defineCommand({
       description: "HTML report view: user (value highlights, default) or dev (troubleshooting)",
     },
   },
-  run: async ({ args }) =>
-    withGeoplana((p) => {
-      const days = args.days ? Number(args.days) : 30
-      const limit = args.limit ? Number(args.limit) : 20
-      const sinceMs = Date.now() - days * 86_400_000
-      const result = p.storage.decisionTimeline({
-        sinceMs,
-        limit,
-        includeSuperseded: args.all === true,
-      })
-      const queryLog = loadConfig().metrics.queryLog !== false
-      if (args.html) {
-        const html = renderTimelineHtml(result, {
-          days,
-          queryLog,
-          view: args.view === "dev" ? "dev" : "user",
-        })
-        const outputPath = resolvePath(args.output ?? "geoplana-timeline.html")
-        writeFileSync(outputPath, html, "utf8")
-        process.stdout.write(`HTML report written to ${outputPath}\n`)
-        return
-      }
-      if (args.json) return print(timelineJson(result, days, sinceMs))
-      process.stdout.write(renderTimeline(result, { days, queryLog }))
-    }),
+  run: async ({ args }) => runTimeline(args),
 })
 
 const flow = defineCommand({
@@ -397,27 +409,96 @@ const flow = defineCommand({
     },
     output: { type: "string", description: "HTML output path (default geoplana-flow.html)" },
   },
-  run: async ({ args }) =>
-    withGeoplana(async (p) => {
-      const days = args.days ? Number(args.days) : 30
-      const sinceMs = Date.now() - days * 86_400_000
-      const result = p.storage.sessionFlow({ sessionId: args.session, sinceMs })
-      if (result.mode === "sessions") {
-        if (args.json) return print(result)
-        process.stdout.write(renderSessionsText(result, days))
-        return
+  run: async ({ args }) => runFlow(args),
+})
+
+async function runFlow(args: {
+  session?: string
+  days?: string
+  json?: boolean
+  html?: boolean
+  output?: string
+}): Promise<void> {
+  return withGeoplana(async (p) => {
+    const days = args.days ? Number(args.days) : 30
+    const sinceMs = Date.now() - days * 86_400_000
+    const result = p.storage.sessionFlow({ sessionId: args.session, sinceMs })
+    if (result.mode === "sessions") {
+      if (args.json) return print(result)
+      process.stdout.write(renderSessionsText(result, days))
+      return
+    }
+    const { influenceEdges } = await import("../core/flow.js")
+    const view = { ...result, edges: influenceEdges(p.storage, result.nodes) }
+    if (args.json) return print(view)
+    if (args.html) {
+      const outputPath = resolvePath(args.output ?? "geoplana-flow.html")
+      writeFileSync(outputPath, renderFlowHtml(view, { days }), "utf8")
+      process.stdout.write(`HTML report written to ${outputPath}\n`)
+      return
+    }
+    process.stdout.write(renderFlowText(view))
+  })
+}
+
+/**
+ * The report umbrella: ONE canonical entry for the observability family.
+ * New report types arrive as new --type values instead of new top-level
+ * commands; timeline and flow stay as compatibility aliases. --type
+ * selects the DATA MODEL (never conflated with timeline's --view, which
+ * only picks the rendering style), and flags are validated per type so
+ * there is no polymorphic behavior.
+ */
+const report = defineCommand({
+  meta: {
+    name: "report",
+    description:
+      "Observability reports: --type timeline (decisions over time, default) or flow (session causality)",
+  },
+  args: {
+    type: { type: "string", default: "timeline", description: "timeline | flow" },
+    session: {
+      type: "string",
+      description: "flow only: session id; omitted = list recent sessions",
+    },
+    days: { type: "string", description: "show the last N days (default 30)" },
+    limit: { type: "string", description: "timeline only: max decisions listed (default 20)" },
+    all: {
+      type: "boolean",
+      default: false,
+      description: "timeline only: include superseded decisions",
+    },
+    json: {
+      type: "boolean",
+      default: false,
+      description: "emit the same data as JSON for scripting",
+    },
+    html: {
+      type: "boolean",
+      default: false,
+      description: "write a self-contained HTML report (offline, no JS)",
+    },
+    output: { type: "string", description: "HTML output path" },
+    view: { type: "string", description: "timeline only: HTML view user (default) or dev" },
+  },
+  run: async ({ args }) => {
+    if (args.type === "timeline") {
+      if (args.session) {
+        process.stderr.write("--session only applies to --type flow\n")
+        process.exit(2)
       }
-      const { influenceEdges } = await import("../core/flow.js")
-      const view = { ...result, edges: influenceEdges(p.storage, result.nodes) }
-      if (args.json) return print(view)
-      if (args.html) {
-        const outputPath = resolvePath(args.output ?? "geoplana-flow.html")
-        writeFileSync(outputPath, renderFlowHtml(view, { days }), "utf8")
-        process.stdout.write(`HTML report written to ${outputPath}\n`)
-        return
+      return runTimeline(args)
+    }
+    if (args.type === "flow") {
+      if (args.view) {
+        process.stderr.write("--view only applies to --type timeline\n")
+        process.exit(2)
       }
-      process.stdout.write(renderFlowText(view))
-    }),
+      return runFlow(args)
+    }
+    process.stderr.write(`unknown report type: ${args.type} (expected timeline | flow)\n`)
+    process.exit(2)
+  },
 })
 
 const doctor = defineCommand({
@@ -751,6 +832,7 @@ const main = defineCommand({
     stats,
     timeline,
     flow,
+    report,
     gc,
     migrate,
     rescope: migrate, // clearer name: re-scope memories into shared scopes, NOT schema migrations

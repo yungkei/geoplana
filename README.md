@@ -141,8 +141,8 @@ geoplana rescope [--dry-run]   # re-scope existing memories into the shared scop
 geoplana stats            # storage usage, memory mix, namespace spread
 geoplana stats --perf     # plus per-event latency percentiles and outcome counters
 geoplana stats --perf --event search,hook:recall:hits   # only these metric events
-geoplana timeline [--days 30] [--json] [--html [--view dev]]   # were saved decisions recalled, and did they help
-geoplana flow [--session id] [--json] [--html]   # session flow: recall nodes, decision impacts, corrections
+geoplana report [--type timeline] [--days 30] [--json] [--html [--view dev]]   # decisions: recalls and outcomes (alias: timeline)
+geoplana report --type flow [--session id] [--json] [--html]   # session causality: recall nodes, decision impacts, corrections (alias: flow)
 
 # maintenance & integration
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
