@@ -267,6 +267,7 @@ npm run typecheck   # 类型检查
 npm run lint        # biome 规范检查
 npm run check:i18n  # 国际化守卫
 npm run build       # 构建到 dist/
+npm run check:all   # 本地一键门禁：与 CI 完全一致的全部检查（含三个 smoke 套件）
 ```
 
 ## 许可协议

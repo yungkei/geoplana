@@ -267,6 +267,7 @@ npm run typecheck   # type checking
 npm run lint        # biome lint + format check
 npm run check:i18n  # CLI/i18n guard
 npm run build       # build to dist/
+npm run check:all   # full local gate: every check CI runs, including the smoke suites
 ```
 
 ## License

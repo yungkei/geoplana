@@ -57,7 +57,8 @@
     "format": "biome format --write .",
     "check:i18n": "node test/check-i18n.mjs",
     "check:tarball": "node test/check-tarball.mjs",
-    "check:server-json": "node test/check-server-json.mjs"
+    "check:server-json": "node test/check-server-json.mjs",
+    "check:all": "npm run typecheck && npm run lint && npm run check:i18n && npm test && npm run build && node test/cli-smoke.mjs && node test/hook-e2e.mjs && node test/mcp-smoke.mjs && npm run check:server-json && npm run check:tarball"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
@@ -73,6 +74,6 @@
     "@types/uuid": "^10.0.0",
     "tsup": "^8.3.5",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   }
 }
