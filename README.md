@@ -119,27 +119,34 @@ Without a global install, run the published package directly:
 ## CLI
 
 ```bash
+# memories (curated layer)
 geoplana save --namespace global --type decision --content "use Valkey for caching" --importance 0.9
 geoplana search "caching decision" [--namespace a,b] [--limit 20]
 geoplana list [--namespace a,b] [--type decision]      # alias: ls
 geoplana get <id> / update <id> / delete <id> [--dry-run]   # aliases: view / rm
 geoplana resolve --new-id x --old-id y --action keep-new
+
+# scopes & archive
 geoplana context --namespace global,project:/repo
 geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
-
 geoplana episodes list [--session s1] [--kind note]    # browse the archive layer
 geoplana episodes get <id>                             # compressed episodes decompress transparently
+
+# backup & re-scoping
 geoplana export --output backup.jsonl.gz [--layer all] # versioned backup
 geoplana import backup.jsonl.gz [--dry-run]            # existing ids are skipped
+geoplana rescope [--dry-run]   # re-scope existing memories into the shared scope (alias: migrate; NOT schema migrations)
 
+# observability: stats = aggregate health, timeline = per-decision drill-down, flow = per-session causality
 geoplana stats            # storage usage, memory mix, namespace spread
 geoplana stats --perf     # plus per-event latency percentiles and outcome counters
 geoplana stats --perf --event search,hook:recall:hits   # only these metric events
 geoplana timeline [--days 30] [--json] [--html [--view dev]]   # were saved decisions recalled, and did they help
 geoplana flow [--session id] [--json] [--html]   # session flow: recall nodes, decision impacts, corrections
+
+# maintenance & integration
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
-geoplana migrate [--dry-run]   # re-scope existing memories into the shared scope
-geoplana autotune         # self-tuning optimizer: dry-run report by default, --no-dry-run applies
+geoplana autotune         # self-tuning optimizer: dry-run report by default, --no-dry-run applies (alias: optimizer)
 geoplana autotune --reset # restore all params to defaults (auditable, never a delete)
 geoplana doctor           # schema version & integrity check
 geoplana mcp              # run the MCP server over stdio
@@ -171,17 +178,17 @@ Two rules keep the shared scopes clean:
 
 Project paths are normalized (`D:\repo` and `D:/repo` are one namespace), and the project directory is recorded on every captured episode.
 
-`geoplana migrate` applies the same rules to memories captured before the rules existed: it promotes the statements that qualify, normalizes project namespaces, and reports everything it skipped and why. It never deletes.
+`geoplana rescope` (alias `migrate`) applies the same rules to memories captured before the rules existed: it promotes the statements that qualify, normalizes project namespaces, and reports everything it skipped and why. It never deletes.
 
 ```bash
-geoplana migrate --dry-run   # preview
-geoplana migrate             # apply
+geoplana rescope --dry-run   # preview
+geoplana rescope             # apply
 ```
 
 `geoplana stats` reports `durableScope`:
 
 - `shared` - durable memories in a global or project scope, read by every later session
-- `locked` - durable memories that qualify for sharing but still sit in a session scope. This is the backlog `geoplana migrate` would move
+- `locked` - durable memories that qualify for sharing but still sit in a session scope. This is the backlog `geoplana rescope` would move
 - `sessionOnly` - every durable memory in a session scope, including the ones that do not qualify and are meant to stay there
 
 ## Configuration

@@ -119,27 +119,34 @@ shim 是双代同体的 —— 同一个文件在加载时自动适配 opencode 
 ## CLI
 
 ```bash
+# 记忆（提炼层）
 geoplana save --namespace global --type decision --content "使用 Valkey 缓存" --importance 0.9
 geoplana search "缓存方案" [--namespace a,b] [--limit 20]
 geoplana list [--namespace a,b] [--type decision]      # 别名: ls
 geoplana get <id> / update <id> / delete <id> [--dry-run]   # 别名: view / rm
 geoplana resolve --new-id x --old-id y --action keep-new
+
+# scope 与原始归档
 geoplana context --namespace global,project:/repo
 geoplana capture --namespace session:abc --kind message --content "..." --session-id abc
-
 geoplana episodes list [--session s1] [--kind note]    # 浏览无损归档层
 geoplana episodes get <id>                             # 压缩记录读取时透明解压
+
+# 备份与 scope 重归
 geoplana export --output backup.jsonl.gz [--layer all] # 版本化备份
 geoplana import backup.jsonl.gz [--dry-run]            # 已存在的 id 自动跳过
+geoplana rescope [--dry-run]   # 把既有记忆重新归到共享 scope（别名: migrate；不是 schema 迁移）
 
+# 观测：stats = 聚合体检，timeline = 逐条决策下钻，flow = 单会话因果
 geoplana stats            # 存储用量、记忆类型分布、namespace 分布
 geoplana stats --perf     # 另附各事件的延迟分位数与结果计数器
 geoplana stats --perf --event search,hook:recall:hits   # 只看指定指标事件
 geoplana timeline [--days 30] [--json] [--html [--view dev]]   # 决策是否真的被召回、是否有用
 geoplana flow [--session id] [--json] [--html]   # 会话时序流：召回触发点、决策影响与纠偏
+
+# 维护与集成
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
-geoplana migrate [--dry-run]   # 把既有记忆重新归到共享 scope
-geoplana autotune         # 自迭代优化器：默认只出 dry-run 报告，--no-dry-run 才应用
+geoplana autotune         # 自迭代优化器：默认只出 dry-run 报告，--no-dry-run 才应用（别名: optimizer）
 geoplana autotune --reset # 所有参数恢复默认（可审计，不删任何数据）
 geoplana doctor           # schema 版本与完整性检查
 geoplana mcp              # 以 stdio 启动 MCP server
@@ -171,17 +178,17 @@ geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
 
 项目路径会做归一化（`D:\repo` 与 `D:/repo` 是同一个 namespace），每次捕获都会把项目目录记录到 episode 上。
 
-`geoplana migrate` 把同样的规则应用到规则出现之前捕获的记忆：提升合格的语句、归一化 project namespace，并报告每一条被跳过的记忆及其原因。它不会删除任何东西。
+`geoplana rescope`（别名 `migrate`）把同样的规则应用到规则出现之前捕获的记忆：提升合格的语句、归一化 project namespace，并报告每一条被跳过的记忆及其原因。它不会删除任何东西。
 
 ```bash
-geoplana migrate --dry-run   # 预览
-geoplana migrate             # 执行
+geoplana rescope --dry-run   # 预览
+geoplana rescope             # 执行
 ```
 
 `geoplana stats` 会输出 `durableScope`：
 
 - `shared` —— 位于 global 或 project scope 的持久记忆，之后每个会话都读得到
-- `locked` —— 符合共享条件却仍留在 session scope 的持久记忆，也就是 `geoplana migrate` 会搬走的那部分积压
+- `locked` —— 符合共享条件却仍留在 session scope 的持久记忆，也就是 `geoplana rescope` 会搬走的那部分积压
 - `sessionOnly` —— 仍留在 session scope 的全部持久记忆，含那些本就不该共享的片段
 
 ## 配置

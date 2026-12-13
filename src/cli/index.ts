@@ -289,6 +289,8 @@ const stats = defineCommand({
         ...p.retention.stats(),
         quality: p.retention.qualityReport(days),
         optimizer: p.optimizer.status(days),
+        // aggregate health vs drill-down: point at the report family
+        drillDown: "geoplana timeline (per-decision) | geoplana flow --session <id> (per-session)",
       }
       if (!args.perf) return print(base)
       const { aggregateMetrics } = await import("../core/metrics.js")
@@ -736,7 +738,9 @@ const main = defineCommand({
     flow,
     gc,
     migrate,
+    rescope: migrate, // clearer name: re-scope memories into shared scopes, NOT schema migrations
     autotune,
+    optimizer: autotune, // same engine as optimizer.enabled and stats' optimizer.status
     doctor,
     hook,
     setup,
