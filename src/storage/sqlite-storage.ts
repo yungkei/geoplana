@@ -134,6 +134,8 @@ function likeAnyClauses(column: string, terms: string[]): { sql: string; params:
 import type {
   DecisionTimelineResult,
   EpisodeFilter,
+  FlowHit,
+  FlowNode,
   LearnedPairRow,
   MemoryFilter,
   MetricRow,
@@ -142,6 +144,7 @@ import type {
   ParamRow,
   ParamWrite,
   SearchRow,
+  SessionFlowResult,
   Storage,
   TableCounts,
   TimelineRecall,
@@ -323,6 +326,121 @@ export class SqliteStorage implements Storage {
       }
     }
     return { decisions: entries, compressedSkipped }
+  }
+
+  sessionFlow(input: { sessionId?: string; sinceMs: number; limit?: number }): SessionFlowResult {
+    if (!input.sessionId) {
+      // recent sessions by activity; decisions attribute through their
+      // source episode (a saved decision lives in project/global scope,
+      // so the session link is the capture turn, not the namespace)
+      const rows = this.db
+        .prepare(
+          `SELECT session_id AS id, MIN(created_at) AS startedAt, MAX(created_at) AS lastAt,
+                  COUNT(*) AS events,
+                  (SELECT COUNT(*) FROM memories m JOIN episodes e ON m.source_episode_id = e.id
+                    WHERE e.session_id = episodes.session_id AND m.type = 'decision') AS decisions
+            FROM episodes
+            WHERE session_id IS NOT NULL AND created_at >= ?
+            GROUP BY session_id ORDER BY lastAt DESC LIMIT ?`,
+        )
+        .all(input.sinceMs, input.limit ?? 20) as Array<{
+        id: string
+        startedAt: number
+        lastAt: number
+        events: number
+        decisions: number
+      }>
+      return { mode: "sessions", sessions: rows }
+    }
+
+    const cap = input.limit ?? 200
+    // newest rows capped, then reversed to chronological; compressed rows
+    // are skipped without decompressing (same rule as the timeline)
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind, content, metadata, created_at, compressed FROM episodes
+          WHERE session_id = ? AND created_at >= ?
+          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(input.sessionId, input.sinceMs, cap) as Array<{
+      id: string
+      kind: string
+      content: string
+      metadata: string
+      created_at: number
+      compressed: number
+    }>
+    const truncated = rows.length === cap
+    let compressedSkipped = 0
+    const nodes: FlowNode[] = []
+    for (const row of rows.reverse()) {
+      if (row.compressed === 1) {
+        compressedSkipped++
+        continue
+      }
+      if (row.kind === "query") {
+        const metadata = JSON.parse(row.metadata) as Record<string, unknown>
+        const rawHits = Array.isArray(metadata.hits) ? metadata.hits : []
+        const hits: FlowHit[] = rawHits
+          .filter((hit): hit is Record<string, unknown> => typeof hit === "object" && hit !== null)
+          .map((hit) => ({
+            id: typeof hit.id === "string" ? hit.id : "",
+            rank: typeof hit.rank === "number" ? hit.rank : 0,
+            branch: typeof hit.branch === "string" ? hit.branch : "fts",
+            outcome:
+              hit.useful === true
+                ? "useful"
+                : hit.useless === true
+                  ? "useless"
+                  : hit.used === true
+                    ? "used"
+                    : "unlabeled",
+          }))
+        nodes.push({
+          kind: "recall",
+          id: `e:${row.id}`,
+          at: row.created_at,
+          query: row.content,
+          hits,
+        })
+      } else if (row.kind === "compaction_snapshot") {
+        nodes.push({ kind: "compact", id: `e:${row.id}`, at: row.created_at })
+      } else {
+        nodes.push({
+          kind: "capture",
+          id: `e:${row.id}`,
+          at: row.created_at,
+          text: row.content,
+          episodeKind: row.kind,
+        })
+      }
+    }
+    // decisions attributed through their capture turn
+    const decisionRows = this.db
+      .prepare(
+        `SELECT m.* FROM memories m JOIN episodes e ON m.source_episode_id = e.id
+          WHERE e.session_id = ? AND m.type = 'decision'
+          ORDER BY m.created_at ASC`,
+      )
+      .all(input.sessionId) as MemoryRow[]
+    for (const row of decisionRows.map(rowToMemory)) {
+      nodes.push({
+        kind: "decision",
+        id: `m:${row.id}`,
+        at: row.createdAt,
+        text: row.content,
+        sourceEpisodeId: row.sourceEpisodeId,
+        supersededBy: row.supersededBy,
+      })
+    }
+    const kindOrder: Record<FlowNode["kind"], number> = {
+      capture: 0,
+      recall: 1,
+      decision: 2,
+      compact: 3,
+    }
+    nodes.sort((a, b) => a.at - b.at || kindOrder[a.kind] - kindOrder[b.kind])
+    return { mode: "flow", session: input.sessionId, nodes, compressedSkipped, truncated }
   }
 
   updateMemory(id: string, patch: UpdateMemoryInput): Memory | null {

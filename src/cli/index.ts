@@ -8,6 +8,7 @@ import { Geoplana } from "../core/geoplana.js"
 import { createStorage } from "../storage/index.js"
 import { MIGRATIONS } from "../storage/migrations.js"
 import { APP_VERSION } from "../version.js"
+import { renderFlowHtml, renderFlowText, renderSessionsText } from "./flow.js"
 import { renderTimeline, timelineJson } from "./timeline.js"
 import { renderTimelineHtml } from "./timeline-html.js"
 
@@ -365,6 +366,49 @@ const timeline = defineCommand({
     }),
 })
 
+const flow = defineCommand({
+  meta: {
+    name: "flow",
+    description:
+      "Show a session's conversation flow with memory recalls, decision impacts and corrections",
+  },
+  args: {
+    session: {
+      type: "string",
+      description: "session id to inspect; omitted = list recent sessions",
+    },
+    days: { type: "string", description: "show the last N days (default 30)" },
+    json: { type: "boolean", default: false, description: "emit nodes and edges as JSON" },
+    html: {
+      type: "boolean",
+      default: false,
+      description: "write a self-contained HTML flow report",
+    },
+    output: { type: "string", description: "HTML output path (default geoplana-flow.html)" },
+  },
+  run: async ({ args }) =>
+    withGeoplana(async (p) => {
+      const days = args.days ? Number(args.days) : 30
+      const sinceMs = Date.now() - days * 86_400_000
+      const result = p.storage.sessionFlow({ sessionId: args.session, sinceMs })
+      if (result.mode === "sessions") {
+        if (args.json) return print(result)
+        process.stdout.write(renderSessionsText(result, days))
+        return
+      }
+      const { influenceEdges } = await import("../core/flow.js")
+      const view = { ...result, edges: influenceEdges(p.storage, result.nodes) }
+      if (args.json) return print(view)
+      if (args.html) {
+        const outputPath = resolvePath(args.output ?? "geoplana-flow.html")
+        writeFileSync(outputPath, renderFlowHtml(view, { days }), "utf8")
+        process.stdout.write(`HTML report written to ${outputPath}\n`)
+        return
+      }
+      process.stdout.write(renderFlowText(view))
+    }),
+})
+
 const doctor = defineCommand({
   meta: {
     name: "doctor",
@@ -676,6 +720,7 @@ const main = defineCommand({
     mcp,
     stats,
     timeline,
+    flow,
     gc,
     migrate,
     autotune,

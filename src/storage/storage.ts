@@ -89,6 +89,50 @@ export interface DecisionTimelineResult {
   compressedSkipped: number
 }
 
+// -- session conversation flow (docs/FLOW-DESIGN.md) ---------------------------
+
+export interface FlowHit {
+  id: string
+  rank: number
+  branch: string
+  outcome: "useful" | "useless" | "used" | "unlabeled"
+}
+
+/** node ids are prefixed (e:/m:) so episode and memory ids never collide */
+export type FlowNode =
+  | { kind: "capture"; id: string; at: number; text: string; episodeKind: string }
+  | { kind: "compact"; id: string; at: number }
+  | { kind: "recall"; id: string; at: number; query: string; hits: FlowHit[] }
+  | {
+      kind: "decision"
+      id: string
+      at: number
+      text: string
+      sourceEpisodeId: string | null
+      supersededBy: string | null
+    }
+
+export interface SessionSummary {
+  id: string
+  startedAt: number
+  lastAt: number
+  events: number
+  /** decisions linked to this session through their sourceEpisodeId */
+  decisions: number
+}
+
+export type SessionFlowResult =
+  | { mode: "sessions"; sessions: SessionSummary[] }
+  | {
+      mode: "flow"
+      session: string
+      nodes: FlowNode[]
+      /** compressed episodes skipped (their content is not readable inline) */
+      compressedSkipped: number
+      /** true when the per-session node cap truncated the stream */
+      truncated: boolean
+    }
+
 /** one optimizer report row */
 export interface ParamReportRow {
   id: string
@@ -158,6 +202,17 @@ export interface Storage {
     limit: number
     includeSuperseded: boolean
   }): DecisionTimelineResult
+  /**
+   * Session conversation flow (docs/FLOW-DESIGN.md): with no sessionId,
+   * recent sessions by activity; with one, the ordered event stream -
+   * captures, compaction bookmarks, recall nodes with their hits, and
+   * decisions linked by sourceEpisodeId. Influence edges are computed
+   * core-side (core/flow.ts owns the similarity math); they are temporal
+   * associations, never causal claims. Resolve metric rows carry no
+   * session attribution, so unpaired correction ticks are deliberately
+   * absent. Strictly read-only.
+   */
+  sessionFlow(input: { sessionId?: string; sinceMs: number; limit?: number }): SessionFlowResult
 
   // -- episodes ------------------------------------------------------------
   insertEpisode(episode: Episode): void

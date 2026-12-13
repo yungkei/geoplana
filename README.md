@@ -136,6 +136,7 @@ geoplana stats            # storage usage, memory mix, namespace spread
 geoplana stats --perf     # plus per-event latency percentiles and outcome counters
 geoplana stats --perf --event search,hook:recall:hits   # only these metric events
 geoplana timeline [--days 30] [--json] [--html [--view dev]]   # were saved decisions recalled, and did they help
+geoplana flow [--session id] [--json] [--html]   # session flow: recall nodes, decision impacts, corrections
 geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana migrate [--dry-run]   # re-scope existing memories into the shared scope
 geoplana autotune         # self-tuning optimizer: dry-run report by default, --no-dry-run applies

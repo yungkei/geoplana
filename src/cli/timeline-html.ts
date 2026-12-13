@@ -11,7 +11,7 @@
 import type { DecisionTimelineResult } from "../storage/storage.js"
 import { oneLine, stamp, summarize } from "./timeline.js"
 
-function esc(text: string): string {
+export function esc(text: string): string {
   return text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
