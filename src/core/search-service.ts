@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from "uuid"
 import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
-import type { Storage } from "../storage/storage.js"
+import type { SearchRow, Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
 import { corroboratedSources, type ExpandedQuery, expandQuery } from "./expansion.js"
 import { defaultParams, type Params, resolveParams } from "./params.js"
@@ -24,6 +24,13 @@ export interface SearchOptions {
    * of queries, and counting them as reads would inflate accessCount.
    */
   touch?: boolean
+  /**
+   * Current embedding model tag (docs/EMBEDDING-DESIGN.md). The vector
+   * pool activates only when the async caller also supplies a
+   * queryVector; without one, retrieval is byte-identical to the
+   * zero-dependency default.
+   */
+  embeddingModel?: string
 }
 
 /**
@@ -73,10 +80,10 @@ export class SearchService {
     }
   }
 
-  search(input: SearchInput): SearchHit[] {
+  search(input: SearchInput, runtime?: { queryVector?: number[] }): SearchHit[] {
     const start = Date.now()
     try {
-      const hits = this.run(input)
+      const hits = this.run(input, runtime)
       // outcome counter: how many hits the query produced. A zero here means
       // the search found nothing - the signal that decides whether retrieval
       // needs work (expansion, embeddings, ...).
@@ -177,7 +184,7 @@ export class SearchService {
     }
   }
 
-  private run(input: SearchInput): SearchHit[] {
+  private run(input: SearchInput, runtime?: { queryVector?: number[] }): SearchHit[] {
     const parsed = SearchInputSchema.parse(input)
     // effective params for this search: code defaults overridden by the
     // params table, overridden by the transient replay override (never
@@ -233,7 +240,16 @@ export class SearchService {
       includeSuperseded: parsed.includeSuperseded,
       limit: fetchLimit,
     })
-    memRows.forEach((row, index) => {
+    // hybrid retrieval: RRF-fuse the lexical candidates with the vector
+    // ranking when the async caller prefetched a query vector. Without a
+    // vector this returns memRows untouched (zero-dependency default).
+    const { rows: fusedRows, vecOnly } = this.fuseVectorRows(
+      memRows,
+      parsed,
+      runtime?.queryVector,
+      effective,
+    )
+    fusedRows.forEach((row, index) => {
       const memory = this.storage.getMemory(row.id)
       if (!memory) return
       // reciprocal-rank base score, adjusted by importance, recency, and
@@ -245,6 +261,7 @@ export class SearchService {
       const likeMatched = countMatches(memory.content, likeTokens)
       // documents that only match expanded terms rank below literal matches
       const expansionOnly =
+        !vecOnly.has(row.id) &&
         expanded.added.length > 0 &&
         coverage.matched === 0 &&
         countMatches(memory.content, literalTokens) === 0
@@ -284,9 +301,14 @@ export class SearchService {
           ? effective.likeFloorBase +
             effective.likeFloorSlope * Math.min(1, likeMatched / effective.likeFloorMatches)
           : 0
+      // a vector-only row's evidence is semantic: the coverage metric
+      // cannot see it either, so it earns the bridge-analogous floor
+      // (default 0.6, docs/EMBEDDING-DESIGN.md) instead of losing every
+      // ranking round at coverage 0
+      const vecFloor = vecOnly.has(row.id) && coverage.matched === 0 ? effective.vecCoverage : 0
       const factor = likeOnly(row.rank)
-        ? Math.max(coverage.factor, bridgeCoverage, likeFloor)
-        : Math.max(coverage.factor, bridgeCoverage)
+        ? Math.max(coverage.factor, bridgeCoverage, likeFloor, vecFloor)
+        : Math.max(coverage.factor, bridgeCoverage, vecFloor)
       const expansionPenalty = expansionOnly
         ? effective.expansionOnlyPenalty +
           (1 - effective.expansionOnlyPenalty) *
@@ -305,7 +327,7 @@ export class SearchService {
         score,
         snippet: makeSnippet(memory.content, parsed.query),
         memory,
-        branch: likeOnly(row.rank) ? "like" : "fts",
+        branch: vecOnly.has(row.id) ? "vec" : likeOnly(row.rank) ? "like" : "fts",
         nsKind: namespaceKind(memory.namespace),
         expansionOnly,
       })
@@ -457,7 +479,69 @@ export class SearchService {
   }
 
   /**
-   * ctx slot reservation (default 0 = pure score competition, the 1.2.2
+   * RRF fusion (docs/EMBEDDING-DESIGN.md): the lexical candidate list and
+   * the vector ranking are merged with reciprocal-rank scores
+   * (1/(60+rank)), which needs no calibration between bm25-ish and cosine
+   * scales and is fully deterministic. Vector-only candidates join as
+   * rank-0 rows flagged in vecOnly - the scoring pass gives them the
+   * vecCoverage floor and the "vec" branch tag. Without a query vector
+   * the lexical order is returned untouched.
+   */
+  private fuseVectorRows(
+    memRows: SearchRow[],
+    parsed: ReturnType<typeof SearchInputSchema.parse>,
+    queryVector: number[] | undefined,
+    effective: Params,
+  ): { rows: SearchRow[]; vecOnly: Set<string> } {
+    const model = this.options.embeddingModel
+    const vecOnly = new Set<string>()
+    if (!queryVector || queryVector.length === 0 || !model) return { rows: memRows, vecOnly }
+    const vectors = this.storage.memoryEmbeddings({
+      model,
+      namespaces: parsed.namespaces,
+      includeSuperseded: parsed.includeSuperseded,
+    })
+    if (vectors.length === 0) return { rows: memRows, vecOnly }
+    const ranked = vectors
+      .map((row) => ({ id: row.id, sim: cosineSimilarity(queryVector, row.vector) }))
+      .sort((a, b) => b.sim - a.sim || (a.id < b.id ? -1 : 1))
+      .slice(0, effective.vecTopK)
+    const K = 60
+    const rrf = new Map<string, number>()
+    memRows.forEach((row, index) => {
+      rrf.set(row.id, 1 / (K + index + 1))
+    })
+    ranked.forEach((row, index) => {
+      rrf.set(row.id, (rrf.get(row.id) ?? 0) + (effective.vecWeight * 1) / (K + index + 1))
+    })
+    const lexIndex = new Map(memRows.map((row, index) => [row.id, index]))
+    const rowById = new Map(memRows.map((row) => [row.id, row]))
+    const ordered = [...rrf.entries()].sort(
+      (a, b) =>
+        b[1] - a[1] ||
+        (lexIndex.get(a[0]) ?? 1e9) - (lexIndex.get(b[0]) ?? 1e9) ||
+        (a[0] < b[0] ? -1 : 1),
+    )
+    const rows: SearchRow[] = []
+    for (const [id] of ordered) {
+      const existing = rowById.get(id)
+      if (existing) {
+        rows.push(existing)
+        continue
+      }
+      // vector-only candidate: the type filter still binds it (storage
+      // applied it to the lexical rows, the vector scan cannot)
+      const memory = this.storage.getMemory(id)
+      if (!memory) continue
+      if (parsed.types && !parsed.types.includes(memory.type)) continue
+      vecOnly.add(id)
+      rows.push({ id, rank: 0 })
+    }
+    return { rows, vecOnly }
+  }
+
+  /**
+   * ctx slot reservation (0 = pure score competition, the 1.2.2
    * behavior). A discounted ring neighbour can lose every ranking round
    * in a crowded pool even when it sits one turn away from a strong hit
    * (measured: LOCOMO conv-42#q0's evidence scored 0.0057 vs the pool's
@@ -474,6 +558,22 @@ export class SearchService {
     const merged = [...direct.slice(0, limit - ctxTake), ...ctx.slice(0, ctxTake)]
     return merged.sort((a, b) => b.score - a.score)
   }
+}
+
+/** cosine similarity over Float32 blobs; degenerate vectors score 0 */
+function cosineSimilarity(a: number[], b: Float32Array): number {
+  let dot = 0
+  let normA = 0
+  let normB = 0
+  const n = Math.min(a.length, b.length)
+  for (let i = 0; i < n; i++) {
+    const x = a[i]!
+    const y = b[i]!
+    dot += x * y
+    normA += x * x
+    normB += y * y
+  }
+  return normA > 0 && normB > 0 ? dot / Math.sqrt(normA * normB) : 0
 }
 
 /** exponential decay with a configurable half-life */

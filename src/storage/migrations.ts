@@ -107,6 +107,15 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (source, target)
   );
   `,
+  // v6: optional hybrid retrieval (docs/EMBEDDING-DESIGN.md). Nullable
+  // columns only - existing rows keep working with no vector, and the
+  // default (embedding off) never reads or writes them. The model tag
+  // travels with the vector: a model change marks the row stale instead
+  // of silently comparing incomparable vectors.
+  `
+  ALTER TABLE memories ADD COLUMN embedding BLOB;
+  ALTER TABLE memories ADD COLUMN embedding_model TEXT;
+  `,
 ]
 
 export class SchemaTooNewError extends Error {

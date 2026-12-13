@@ -221,7 +221,7 @@ geoplana migrate             # apply
 | `autoGc`         | Run GC automatically when the MCP server starts                                  |
 | `metrics.queryLog` | Log every search as evidence (query, namespaces, branch-tagged hits) for the recall quality report; `false` disables it |
 
-Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=0` (disable opencode per-turn recall; on by default), `GEOPLANA_DEBUG=1` (debug logs).
+Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=0` (disable opencode per-turn recall; on by default), `GEOPLANA_DEBUG=1` (debug logs). Hybrid retrieval (opt-in): `GEOPLANA_EMBED=1` enables vector recall fused with the lexical pool, `GEOPLANA_EMBED_MODEL` (default `bge-m3`) and `GEOPLANA_EMBED_URL` (default `http://127.0.0.1:11434`) select the local Ollama embedding model and endpoint; with the endpoint down, search degrades to lexical-only.
 
 ## Use as a library
 
@@ -249,13 +249,14 @@ All core services are typed and exported: `memories` / `search` / `capture` / `c
 
 ### Recall quality (bilingual benchmark)
 
-A self-built bilingual benchmark, run locally on one machine: 50 synthetic memories, 40 cases x 4 query variants = 160 queries. geoplana runs its own deterministic retrieval - no embedding model, no LLM extraction step - so the table reflects the retrieval quality you get out of the box.
+A self-built bilingual benchmark, run locally on one machine: 50 synthetic memories, 40 cases x 4 query variants = 160 queries. By default geoplana runs its own deterministic retrieval - no embedding model, no LLM extraction step - so the first row reflects the retrieval quality you get out of the box. The hybrid row opts into vector recall fused with the lexical pool (reciprocal rank fusion): `GEOPLANA_EMBED=1` with a local Ollama embedding model (bge-m3 in this run), same corpus, same formulas, one run = one table.
 
 recall@k is the share of queries whose expected memory appears within the top k results (any one expected memory in the top k counts as a hit). The four variant columns are recall@1; the overall columns report k = 1, 3, 5 and 10. The four variants probe different query styles: *same-language* asks in the language the memory was written in, *cross-language* asks in the other language, *colloquial zh* uses spoken-style Chinese, and *paraphrase* rewords the original question. The whole corpus is synthetic.
 
 | system | same-language | cross-language | colloquial zh | paraphrase | overall recall@1 | overall recall@3 | overall recall@5 | overall recall@10 |
 |---|---|---|---|---|---|---|---|---|
 | geoplana | 100.0 | 77.5 | 82.5 | 92.5 | 88.1 | 96.9 | 98.8 | 100.0 |
+| geoplana (hybrid) | 100.0 | 77.5 | 82.5 | 95.0 | 88.8 | 96.9 | 100.0 | 100.0 |
 
 Version: geoplana 1.2.2.
 

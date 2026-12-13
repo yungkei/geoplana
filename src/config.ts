@@ -107,6 +107,16 @@ export function loadConfig(): Config {
     raw = JSON.parse(readFileSync(path, "utf8"))
   }
   const cfg = ConfigSchema.parse(raw)
+  // hybrid retrieval opt-in (docs/EMBEDDING-DESIGN.md): env wins over the
+  // file, and the default stays OFF with zero behavior change
+  if (process.env.GEOPLANA_EMBED === "1") {
+    cfg.embedding = {
+      ...cfg.embedding,
+      provider: "local",
+      model: process.env.GEOPLANA_EMBED_MODEL ?? cfg.embedding.model,
+      baseUrl: process.env.GEOPLANA_EMBED_URL ?? cfg.embedding.baseUrl,
+    }
+  }
   if (!cfg.dbPath) {
     const freshDb = join(home, "geoplana.db")
     const legacyDb = join(home, "planaria.db")

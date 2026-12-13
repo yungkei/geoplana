@@ -195,6 +195,26 @@ export interface Storage {
    */
   getAdjacentMemories(id: string): { prev: Memory | null; next: Memory | null }
   /**
+   * Optional hybrid retrieval (docs/EMBEDDING-DESIGN.md): persist one
+   * memory's vector with its model tag. Vectors follow the same
+   * non-deletion rule as memories - a failed embed leaves the column
+   * NULL and the memory fully usable.
+   */
+  setMemoryEmbedding(id: string, model: string, vector: number[]): void
+  /**
+   * All current-model vectors in the searched namespaces (active rows
+   * only unless includeSuperseded). Backend decision A: Float32 blobs
+   * scanned in JS - bounded by the documented <=20k memories scale
+   * note, no native vector extension.
+   */
+  memoryEmbeddings(input: {
+    model: string
+    namespaces?: string[]
+    includeSuperseded?: boolean
+  }): Array<{ id: string; vector: Float32Array }>
+  /** rows whose vector is missing or from another model - the lazy backfill queue */
+  memoriesMissingEmbeddings(model: string, limit: number): Memory[]
+  /**
    * Decision memories created inside the window, each with the recalls
    * the query log attributes to them (docs/TIMELINE-DESIGN.md). Purely
    * read-only: aggregates the memories table and query-log episodes,

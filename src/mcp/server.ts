@@ -138,7 +138,12 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Returns ranked hits with snippets.",
       inputSchema: SearchInputSchema.shape,
     },
-    async (args) => json(geoplana.search.search(args)),
+    async (args) => {
+      // hybrid read path: prefetch the vector in the async handler; a
+      // missing/failed vector degrades to lexical-only inside search
+      const queryVector = await geoplana.embedQuery(args.query)
+      return json(geoplana.search.search(args, { queryVector }))
+    },
   )
 
   server.registerTool(

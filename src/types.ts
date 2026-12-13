@@ -174,7 +174,7 @@ export interface SearchHit {
    * whether the fallback earns its keep; the share of "ctx" hits shows
    * how often recall leans on conversational adjacency.
    */
-  branch?: "fts" | "like" | "ctx"
+  branch?: "fts" | "like" | "ctx" | "vec"
   /**
    * the kind of namespace the hit lives in (never the raw path). The
    * share of session-scoped hits at top ranks is the evidence for/against

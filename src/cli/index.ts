@@ -45,20 +45,21 @@ const save = defineCommand({
     supersedes: { type: "string" },
   },
   run: async ({ args }) =>
-    withGeoplana((p) =>
-      print(
-        p.memories.save({
-          namespace: args.namespace,
-          type: args.type as never,
-          content: args.content,
-          summary: args.summary,
-          tags: args.tags ? args.tags.split(",").map((t) => t.trim()) : [],
-          importance: args.importance ? Number(args.importance) : 0.5,
-          pinned: args.pinned,
-          supersedes: args.supersedes,
-        }),
-      ),
-    ),
+    withGeoplana(async (p) => {
+      const result = p.memories.save({
+        namespace: args.namespace,
+        type: args.type as never,
+        content: args.content,
+        summary: args.summary,
+        tags: args.tags ? args.tags.split(",").map((t) => t.trim()) : [],
+        importance: args.importance ? Number(args.importance) : 0.5,
+        pinned: args.pinned,
+        supersedes: args.supersedes,
+      })
+      // one-shot process: let the in-flight vector writes land before exit
+      await p.memories.flushEmbeddings()
+      print(result)
+    }),
 })
 
 const get = defineCommand({
@@ -79,18 +80,18 @@ const update = defineCommand({
     pinned: { type: "boolean" },
   },
   run: async ({ args }) =>
-    withGeoplana((p) =>
-      print(
-        p.memories.update(args.id, {
-          content: args.content,
-          summary: args.summary,
-          type: args.type as never,
-          tags: args.tags?.split(",").map((t) => t.trim()),
-          importance: args.importance ? Number(args.importance) : undefined,
-          pinned: args.pinned,
-        }),
-      ),
-    ),
+    withGeoplana(async (p) => {
+      const result = p.memories.update(args.id, {
+        content: args.content,
+        summary: args.summary,
+        type: args.type as never,
+        tags: args.tags?.split(",").map((t) => t.trim()),
+        importance: args.importance ? Number(args.importance) : undefined,
+        pinned: args.pinned,
+      })
+      await p.memories.flushEmbeddings()
+      print(result)
+    }),
 })
 
 const del = defineCommand({
@@ -179,16 +180,21 @@ const search = defineCommand({
     episodes: { type: "boolean", default: true },
   },
   run: async ({ args }) =>
-    withGeoplana((p) =>
+    withGeoplana(async (p) => {
+      // hybrid read path: prefetch in the async shell, degrade silently
+      const queryVector = await p.embedQuery(args.query)
       print(
-        p.search.search({
-          query: args.query,
-          namespaces: args.namespace ? args.namespace.split(",").map((s) => s.trim()) : undefined,
-          limit: args.limit ? Number(args.limit) : 10,
-          includeEpisodes: args.episodes,
-        }),
-      ),
-    ),
+        p.search.search(
+          {
+            query: args.query,
+            namespaces: args.namespace ? args.namespace.split(",").map((s) => s.trim()) : undefined,
+            limit: args.limit ? Number(args.limit) : 10,
+            includeEpisodes: args.episodes,
+          },
+          { queryVector },
+        ),
+      )
+    }),
 })
 
 const capture = defineCommand({
@@ -513,7 +519,14 @@ const hook = defineCommand({
     try {
       const payload =
         args.agent === "claude" ? normalizeClaudePayload(event, raw) : { ...raw, agent: args.agent }
-      const result = handleEvent(p, event, payload)
+      // hybrid read path: prefetch in this async shell; one-shot process
+      // also drains in-flight vector writes from captures before exit
+      const queryVector =
+        event === "recall"
+          ? await p.embedQuery(String(payload.userText ?? "").slice(0, 500))
+          : undefined
+      const result = handleEvent(p, event, payload, { queryVector })
+      await p.memories.flushEmbeddings()
 
       if (args.agent === "claude") {
         // claude code output contract

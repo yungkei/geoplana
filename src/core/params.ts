@@ -60,6 +60,19 @@ export const PARAM_SPEC = {
   // zeroHits 9 -> 8, @1/@3 and the bilingual track unchanged; slots 1/2
   // evict rank-9/10 direct evidence and are net-negative.
   contextSlots: { def: 3, min: 0, max: 3, step: 1 },
+  // vector-only candidates earn this coverage floor (hybrid retrieval,
+  // docs/EMBEDDING-DESIGN.md): their evidence is semantic, so the
+  // lexical coverage metric cannot see them - same rescue role as
+  // bridgeCoverage for cross-language targets. Only read when a query
+  // vector was supplied; lexical-only searches never touch it.
+  vecCoverage: { def: 0.15, min: 0.0, max: 1.0, step: 0.05 },
+  // vector RRF term weight and how many vector-ranked rows join the
+  // fusion. Defaults from docs/vec-sweep.ts (bge-m3, both tracks):
+  // w0.5/k20/f0.15 keeps bilingual >= lexical baseline on every column
+  // while LOCOMO @10 0.80 -> 0.90, zeroHits 8 -> 4, multi @10 0.5 -> 0.8;
+  // the disclosed trade is LOCOMO @1 0.350 -> 0.325 (one case).
+  vecWeight: { def: 0.5, min: 0.0, max: 2.0, step: 0.25 },
+  vecTopK: { def: 20, min: 5, max: 200, step: 5 },
   likeFloorBase: { def: 0.25, min: 0.1, max: 0.6, step: 0.05 },
   likeFloorSlope: { def: 0.75, min: 0.2, max: 1.0, step: 0.1 },
   likeFloorMatches: { def: 3, min: 1, max: 10, step: 1 },

@@ -15,16 +15,26 @@ import {
  * Universal hook handler — the single implementation of all adapter logic.
  * `geoplana hook <event>` and the opencode shim both delegate here.
  */
-export function handleEvent(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
+export function handleEvent(
+  p: Geoplana,
+  event: HookEvent,
+  payload: HookPayload,
+  extras?: { queryVector?: number[] },
+): HookResult {
   const start = Date.now()
   try {
-    return dispatch(p, event, payload)
+    return dispatch(p, event, payload, extras)
   } finally {
     p.storage.recordMetric(`hook:${event}`, Date.now() - start)
   }
 }
 
-function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResult {
+function dispatch(
+  p: Geoplana,
+  event: HookEvent,
+  payload: HookPayload,
+  extras?: { queryVector?: number[] },
+): HookResult {
   const sessionNs = `session:${payload.sessionId ?? "unknown"}`
   // the project directory is recorded on every episode: it is what lets a
   // later session find this project's memories, and what lets a migration
@@ -65,16 +75,21 @@ function dispatch(p: Geoplana, event: HookEvent, payload: HookPayload): HookResu
       // intent recognition: classify the prompt, soft-boost matching types
       const profile = classifyIntent(userText)
       const recall = p.config.recall
-      const hits = p.search.search({
-        query: userText.slice(0, 500),
-        namespaces,
-        limit: recall.limit,
-        includeEpisodes: false,
-        boostTypes: recall.intent ? profile.boostTypes : undefined,
-        // the query log attributes this search to the session, so the
-        // outcome attribution can tell it apart from other sessions
-        sessionId: payload.sessionId,
-      })
+      const hits = p.search.search(
+        {
+          query: userText.slice(0, 500),
+          namespaces,
+          limit: recall.limit,
+          includeEpisodes: false,
+          boostTypes: recall.intent ? profile.boostTypes : undefined,
+          // the query log attributes this search to the session, so the
+          // outcome attribution can tell it apart from other sessions
+          sessionId: payload.sessionId,
+        },
+        // hybrid read path: the async hook shell prefetched this vector;
+        // without it the recall stays lexical-only
+        { queryVector: extras?.queryVector },
+      )
       // outcome metric: hits per recall — the zero-hit rate over time is the
       // real-world signal for/against semantic search investments
       p.storage.recordMetric("hook:recall:hits", hits.length)

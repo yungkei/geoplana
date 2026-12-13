@@ -26,6 +26,8 @@ export {
 } from "./core/scope.js"
 export { SearchService } from "./core/search-service.js"
 export { cleanStatement, isDurableStatement, statementIssue } from "./core/statement.js"
+export { createEmbeddingProvider } from "./embedding/index.js"
+export { OllamaEmbeddingProvider } from "./embedding/ollama.js"
 export type { EmbeddingProvider } from "./embedding/provider.js"
 export { openDatabase, openMemoryDatabase } from "./storage/database.js"
 export { createMemoryStorage, createStorage } from "./storage/index.js"

@@ -1,3 +1,4 @@
+import type { EmbeddingProvider } from "../embedding/provider.js"
 import type { Storage } from "../storage/storage.js"
 import type { Memory } from "../types.js"
 import { BILINGUAL_DATASET, type BilingualDataset } from "./bench-bilingual.js"
@@ -16,6 +17,11 @@ import { contentHash } from "./text.js"
 //
 // The optimizer's bench guard runs this alongside the synthetic bench, so a
 // promoted parameter must not regress cross-language recall either.
+//
+// Hybrid retrieval (docs/EMBEDDING-DESIGN.md): the synchronous default is
+// unchanged; runBilingualHybridBench additionally backfills vectors and
+// prefetches query vectors in its async shell, then evaluates through the
+// exact same code path.
 // ---------------------------------------------------------------------------
 
 export interface BilingualVariantReport {
@@ -44,11 +50,7 @@ export interface BilingualBenchReport {
 
 const VARIANTS = ["same", "cross", "colloquial", "paraphrase"] as const
 
-export function runBilingualBench(
-  storage: Storage,
-  dataset: BilingualDataset = BILINGUAL_DATASET,
-  paramsOverride?: Partial<Params>,
-): BilingualBenchReport {
+function seedBilingual(storage: Storage, dataset: BilingualDataset): void {
   const now = Date.now()
   for (const m of dataset.memories) {
     const memory: Memory = {
@@ -71,8 +73,64 @@ export function runBilingualBench(
     }
     storage.insertMemory(memory)
   }
+}
 
-  const search = new SearchService(storage, { queryLog: false }, paramsOverride)
+export function runBilingualBench(
+  storage: Storage,
+  dataset: BilingualDataset = BILINGUAL_DATASET,
+  paramsOverride?: Partial<Params>,
+): BilingualBenchReport {
+  seedBilingual(storage, dataset)
+  return evaluateBilingual(storage, dataset, paramsOverride)
+}
+
+/**
+ * Hybrid row (docs/EMBEDDING-DESIGN.md): seed, backfill every vector,
+ * prefetch all query vectors, then evaluate identically to the lexical
+ * run - same corpus, same formulas, one run = one table.
+ */
+export async function runBilingualHybridBench(
+  storage: Storage,
+  provider: EmbeddingProvider,
+  dataset: BilingualDataset = BILINGUAL_DATASET,
+  paramsOverride?: Partial<Params>,
+): Promise<BilingualBenchReport> {
+  seedBilingual(storage, dataset)
+  for (;;) {
+    const missing = storage.memoriesMissingEmbeddings(provider.name, 64)
+    if (missing.length === 0) break
+    const vectors = await provider.embed(missing.map((m) => m.content))
+    missing.forEach((memory, index) => {
+      const vector = vectors[index]
+      if (vector) storage.setMemoryEmbedding(memory.id, provider.name, vector)
+    })
+  }
+  const uniqueQueries = [
+    ...new Set(dataset.cases.flatMap((c) => VARIANTS.map((variant) => c.variants[variant]))),
+  ]
+  const queryVectors = new Map<string, number[]>()
+  for (let i = 0; i < uniqueQueries.length; i += 32) {
+    const batch = uniqueQueries.slice(i, i + 32)
+    const vectors = await provider.embed(batch)
+    batch.forEach((query, index) => {
+      const vector = vectors[index]
+      if (vector) queryVectors.set(query, vector)
+    })
+  }
+  return evaluateBilingual(storage, dataset, paramsOverride, { model: provider.name, queryVectors })
+}
+
+function evaluateBilingual(
+  storage: Storage,
+  dataset: BilingualDataset,
+  paramsOverride?: Partial<Params>,
+  hybrid?: { model: string; queryVectors: Map<string, number[]> },
+): BilingualBenchReport {
+  const search = new SearchService(
+    storage,
+    { queryLog: false, embeddingModel: hybrid?.model },
+    paramsOverride,
+  )
 
   const rankLists: Record<(typeof VARIANTS)[number], number[]> = {
     same: [],
@@ -87,13 +145,16 @@ export function runBilingualBench(
     for (const variant of VARIANTS) {
       const query = c.variants[variant]
       const profile = classifyIntent(query)
-      const hits = search.search({
-        query,
-        namespaces: ["bench-bilingual"],
-        limit: 10,
-        includeEpisodes: false,
-        boostTypes: profile.boostTypes,
-      })
+      const hits = search.search(
+        {
+          query,
+          namespaces: ["bench-bilingual"],
+          limit: 10,
+          includeEpisodes: false,
+          boostTypes: profile.boostTypes,
+        },
+        { queryVector: hybrid?.queryVectors.get(query) },
+      )
       const idx = hits.findIndex((h) => h.memory?.id === c.expect)
       const rank = idx >= 0 ? idx + 1 : 0
       ranks[variant] = rank

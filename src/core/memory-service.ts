@@ -1,4 +1,5 @@
 import { v7 as uuidv7 } from "uuid"
+import type { EmbeddingProvider } from "../embedding/provider.js"
 import type { Storage } from "../storage/storage.js"
 import {
   type ConflictCandidate,
@@ -35,7 +36,42 @@ const ATTRIBUTION_WINDOW_MS = 7 * 86_400_000
 const DAY_MS = 86_400_000
 
 export class MemoryService {
-  constructor(private readonly storage: Storage) {}
+  constructor(
+    private readonly storage: Storage,
+    private readonly embedding?: EmbeddingProvider,
+  ) {}
+
+  /**
+   * In-flight vector writes (docs/EMBEDDING-DESIGN.md): the save/update
+   * APIs stay synchronous, so vectors are embedded in the background and
+   * one-shot callers (CLI commands) await flushEmbeddings before exit.
+   * A failed embed never blocks or fails the save - the memory is
+   * complete without its vector and the lazy backfill picks it up.
+   */
+  private readonly pendingEmbeds = new Set<Promise<void>>()
+
+  private scheduleEmbed(id: string, content: string): void {
+    if (!this.embedding) return
+    const provider = this.embedding
+    const task = provider
+      .embed([content])
+      .then(async (vectors) => {
+        if (vectors[0]) this.storage.setMemoryEmbedding(id, provider.name, vectors[0])
+      })
+      .catch(() => {
+        // degrade silently: the backfill queue (memoriesMissingEmbeddings)
+        // retries on a later search/startup
+      })
+      .finally(() => this.pendingEmbeds.delete(task))
+    this.pendingEmbeds.add(task)
+  }
+
+  /** drain in-flight vector writes (CLI one-shot commands call this before exit) */
+  async flushEmbeddings(): Promise<void> {
+    while (this.pendingEmbeds.size > 0) {
+      await Promise.all([...this.pendingEmbeds])
+    }
+  }
 
   /**
    * Save a memory. Exact content duplicates (per namespace) are merged:
@@ -94,6 +130,7 @@ export class MemoryService {
       lastAccessedAt: null,
     }
     this.storage.insertMemory(memory)
+    this.scheduleEmbed(memory.id, memory.content)
     if (parsed.supersedes) {
       this.storage.supersede(parsed.supersedes, memory.id)
       // churn counter: how often memories are replaced by newer ones
@@ -391,6 +428,8 @@ export class MemoryService {
     const parsed = UpdateMemoryInputSchema.parse(patch)
     const updated = this.storage.updateMemory(id, parsed)
     if (updated) {
+      // content changed -> the old vector is stale; re-embed lazily
+      if (parsed.content !== undefined) this.scheduleEmbed(id, updated.content)
       this.writeFlowNote({
         event: "update",
         action: "update",

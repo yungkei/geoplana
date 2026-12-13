@@ -254,6 +254,46 @@ export class SqliteStorage implements Storage {
     return { prev: prev ? rowToMemory(prev) : null, next: next ? rowToMemory(next) : null }
   }
 
+  setMemoryEmbedding(id: string, model: string, vector: number[]): void {
+    this.db
+      .prepare(`UPDATE memories SET embedding = ?, embedding_model = ? WHERE id = ?`)
+      .run(Buffer.from(new Float32Array(vector).buffer), model, id)
+  }
+
+  memoryEmbeddings(input: {
+    model: string
+    namespaces?: string[]
+    includeSuperseded?: boolean
+  }): Array<{ id: string; vector: Float32Array }> {
+    const clauses = ["embedding IS NOT NULL", "embedding_model = ?"]
+    const params: unknown[] = [input.model]
+    if (!input.includeSuperseded) clauses.push("superseded_by IS NULL")
+    if (input.namespaces && input.namespaces.length > 0) {
+      clauses.push(`namespace IN (${input.namespaces.map(() => "?").join(",")})`)
+      params.push(...input.namespaces)
+    }
+    const rows = this.db
+      .prepare(`SELECT id, embedding FROM memories WHERE ${clauses.join(" AND ")}`)
+      .all(...params) as Array<{ id: string; embedding: Buffer }>
+    return rows.map((row) => ({
+      id: row.id,
+      // copy into a fresh aligned buffer - better-sqlite3 blobs are not
+      // guaranteed to be 4-byte aligned for a Float32Array view
+      vector: new Float32Array(new Uint8Array(row.embedding).buffer),
+    }))
+  }
+
+  memoriesMissingEmbeddings(model: string, limit: number): Memory[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories
+          WHERE superseded_by IS NULL AND (embedding IS NULL OR embedding_model != ?)
+          ORDER BY updated_at DESC LIMIT ?`,
+      )
+      .all(model, limit) as MemoryRow[]
+    return rows.map(rowToMemory)
+  }
+
   decisionTimeline(input: {
     sinceMs: number
     limit: number

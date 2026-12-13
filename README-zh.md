@@ -221,7 +221,7 @@ geoplana migrate             # 执行
 | `autoGc`         | MCP server 启动时自动执行 GC                          |
 | `metrics.queryLog` | 把每次搜索记录为证据（查询、namespace、带分支标签的命中），供召回质量报告使用；`false` 关闭 |
 
-环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=0`（关闭 opencode 每轮自动召回；默认开启）、`GEOPLANA_DEBUG=1`（调试日志）。
+环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=0`（关闭 opencode 每轮自动召回；默认开启）、`GEOPLANA_DEBUG=1`（调试日志）。混合检索（选择加入）：`GEOPLANA_EMBED=1` 开启向量召回与词法池融合，`GEOPLANA_EMBED_MODEL`（默认 `bge-m3`）与 `GEOPLANA_EMBED_URL`（默认 `http://127.0.0.1:11434`）指定本地 Ollama embedding 模型与端点；端点不可用时检索自动降级为纯词法。
 
 ## 作为库使用
 
@@ -249,13 +249,14 @@ geoplana.close()
 
 ### 召回质量（双语基准）
 
-自建双语基准，同一台机器本地运行：50 条虚构记忆，40 个用例 x 4 种查询变体 = 160 次查询。geoplana 运行自己的确定性检索——不使用 embedding 模型、没有 LLM 抽取环节——表中数字就是 geoplana 开箱即用的检索表现。
+自建双语基准，同一台机器本地运行：50 条虚构记忆，40 个用例 x 4 种查询变体 = 160 次查询。geoplana 默认运行自己的确定性检索——不使用 embedding 模型、没有 LLM 抽取环节——第一行就是开箱即用的检索表现。hybrid 行是选择加入的向量召回与词法池融合（RRF，倒数排名融合）：通过 `GEOPLANA_EMBED=1` 使用本地 Ollama embedding 模型（本次运行 bge-m3），同一语料、同一公式、同一次运行一张表。
 
 recall@k 是"期望记忆出现在前 k 个结果中的查询占比"（前 k 中命中任一条期望记忆即计为命中）。四个变体列均为 recall@1；右侧总体列分别给出 k = 1、3、5、10。四种变体探测不同的查询风格：*同语言*用记忆写入的语言提问，*跨语言*用另一种语言提问，*中文口语*用口语化中文提问，*改写*换一种说法问原问题。整份语料均为虚构内容。
 
 | 系统 | 同语言 | 跨语言 | 中文口语 | 改写 | 总 recall@1 | 总 recall@3 | 总 recall@5 | 总 recall@10 |
 |---|---|---|---|---|---|---|---|---|
 | geoplana | 100.0 | 77.5 | 82.5 | 92.5 | 88.1 | 96.9 | 98.8 | 100.0 |
+| geoplana (hybrid) | 100.0 | 77.5 | 82.5 | 95.0 | 88.8 | 96.9 | 100.0 | 100.0 |
 
 版本：geoplana 1.2.2。
 
