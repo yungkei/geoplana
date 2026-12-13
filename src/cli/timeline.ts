@@ -47,13 +47,13 @@ export function timelineJson(
 }
 
 /** user content is one line per entry: newlines collapse, long text clips */
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat
 }
 
 /** local MM-DD HH:mm - display only; ordering never depends on this */
-function stamp(ms: number): string {
+export function stamp(ms: number): string {
   const d = new Date(ms)
   const pad = (n: number): string => String(n).padStart(2, "0")
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`

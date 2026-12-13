@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { writeFileSync } from "node:fs"
+import { resolve as resolvePath } from "node:path"
 import { type ArgsDef, type CommandDef, defineCommand, renderUsage, runMain } from "citty"
 import { buildFingerprint } from "../build-info.js"
 import { loadConfig } from "../config.js"
@@ -7,6 +9,7 @@ import { createStorage } from "../storage/index.js"
 import { MIGRATIONS } from "../storage/migrations.js"
 import { APP_VERSION } from "../version.js"
 import { renderTimeline, timelineJson } from "./timeline.js"
+import { renderTimelineHtml } from "./timeline-html.js"
 
 function open() {
   const config = loadConfig()
@@ -324,6 +327,16 @@ const timeline = defineCommand({
       default: false,
       description: "emit the same data as JSON for scripting",
     },
+    html: {
+      type: "boolean",
+      default: false,
+      description: "write a self-contained HTML report (offline, no JS)",
+    },
+    output: { type: "string", description: "HTML output path (default geoplana-timeline.html)" },
+    view: {
+      type: "string",
+      description: "HTML report view: user (value highlights, default) or dev (troubleshooting)",
+    },
   },
   run: async ({ args }) =>
     withGeoplana((p) => {
@@ -335,8 +348,19 @@ const timeline = defineCommand({
         limit,
         includeSuperseded: args.all === true,
       })
-      if (args.json) return print(timelineJson(result, days, sinceMs))
       const queryLog = loadConfig().metrics.queryLog !== false
+      if (args.html) {
+        const html = renderTimelineHtml(result, {
+          days,
+          queryLog,
+          view: args.view === "dev" ? "dev" : "user",
+        })
+        const outputPath = resolvePath(args.output ?? "geoplana-timeline.html")
+        writeFileSync(outputPath, html, "utf8")
+        process.stdout.write(`HTML report written to ${outputPath}\n`)
+        return
+      }
+      if (args.json) return print(timelineJson(result, days, sinceMs))
       process.stdout.write(renderTimeline(result, { days, queryLog }))
     }),
 })

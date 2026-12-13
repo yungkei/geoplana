@@ -273,21 +273,31 @@ export class SqliteStorage implements Storage {
     const byId = new Map(entries.map((entry) => [entry.memory.id, entry]))
     const RECALL_CAP = 10
     let compressedSkipped = 0
-    // listEpisodes returns newest-first; reverse to oldest-first so each
-    // decision keeps its earliest recalls and the per-decision cap is
-    // deterministic. Window-bounded scan: the query log is pruned with
-    // the hot window, so this never walks the whole archive.
-    const episodes = this.listEpisodes({
-      kind: "query",
-      createdAfter: input.sinceMs,
-      limit: 100_000,
-    }).reverse()
-    for (const episode of episodes) {
-      if (episode.compressed) {
+    // raw row scan, NOT listEpisodes: rowToEpisode gunzips warm-tier rows,
+    // and the timeline skips compressed query logs anyway - they must not
+    // be decompressed just to be discarded. Oldest-first so each decision
+    // keeps its earliest recalls and the per-decision cap is
+    // deterministic; window-bounded (the query log is pruned with the
+    // hot window, so this never walks the whole archive).
+    const episodeRows = this.db
+      .prepare(
+        `SELECT content, metadata, created_at, compressed FROM episodes
+          WHERE kind = 'query' AND created_at >= ?
+          ORDER BY created_at ASC, rowid ASC LIMIT 100000`,
+      )
+      .all(input.sinceMs) as Array<{
+      content: string
+      metadata: string
+      created_at: number
+      compressed: number
+    }>
+    for (const row of episodeRows) {
+      if (row.compressed === 1) {
         compressedSkipped++
         continue
       }
-      const hits = episode.metadata.hits
+      const metadata = JSON.parse(row.metadata) as Record<string, unknown>
+      const hits = metadata.hits
       if (!Array.isArray(hits)) continue
       const ranked = hits
         .filter((hit): hit is Record<string, unknown> => typeof hit === "object" && hit !== null)
@@ -304,8 +314,8 @@ export class SqliteStorage implements Storage {
                 ? "used"
                 : "unlabeled"
         entry.recalls.push({
-          at: episode.createdAt,
-          query: episode.content,
+          at: row.created_at,
+          query: row.content,
           rank: typeof hit.rank === "number" ? hit.rank : 0,
           branch: typeof hit.branch === "string" ? hit.branch : "fts",
           outcome,
