@@ -162,18 +162,21 @@ function renderDevHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>geoplana decision timeline</title>
 <style>
-  body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 32px; color: #111827; background: #f9fafb; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 0 0 8px; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; margin: 40px auto; max-width: 1040px; padding: 0 20px; color: #111827; background: #f6f7f9; line-height: 1.55; }
+  h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 6px; }
+  h1::after { content: ""; display: block; width: 44px; height: 3px; border-radius: 2px; background: #2563eb; margin-top: 10px; }
+  h2 { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.08em; color: #4b5563; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: #2563eb; flex: none; }
   .meta { color: #6b7280; font-size: 12px; margin: 0 0 16px; }
-  .chip { display: inline-block; background: #e5e7eb; border-radius: 12px; padding: 3px 12px; font-size: 12px; margin: 0 4px 12px 0; }
-  .attention { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
-  .attention.ok { background: #f0fdf4; border-color: #86efac; color: #166534; padding: 10px 16px; font-size: 13px; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .chip { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 16px; font-size: 13px; font-weight: 600; color: #166534; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); font-variant-numeric: tabular-nums; }
+  .attention { background: #fffbeb; border: 1px solid #fde68a; border-radius: 14px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05); padding: 14px 18px; margin-bottom: 18px; }
+  .attention.ok { background: #f0fdf4; border-color: #86efac; color: #166534; padding: 12px 18px; font-size: 13px; }
   .attention ul { margin: 0; padding-left: 20px; font-size: 13px; }
   .attention li { margin-bottom: 10px; }
   .hint { color: #6b7280; font-size: 12px; }
   code { background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; padding: 1px 5px; font-size: 12px; user-select: all; }
-  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 12px; padding: 4px 8px 8px; overflow-x: auto; }
+  .card { background: #fff; border: 1px solid #eceef1; border-radius: 14px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04); margin-bottom: 14px; padding: 6px 10px 10px; overflow-x: auto; }
   details { margin: 0 16px 4px; font-size: 13px; }
   summary { cursor: pointer; color: #2563eb; font-size: 12px; }
   table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 12px; }
@@ -193,7 +196,7 @@ function renderDevHtml(
 <body>
 <h1>geoplana decision timeline</h1>
 <p class="meta">last ${options.days} days | generated ${esc(stamp(generatedAt))} | hover a dot for a quick tooltip, expand a card for the full recall table</p>
-<div>${chips}</div>
+<div class="kpis">${chips}</div>
 ${note}
 ${attentionSection(result)}
 ${cards}
@@ -251,7 +254,7 @@ function activitySvg(result: DecisionTimelineResult): string {
         const h = Math.max(2, count * scale)
         y -= h
         parts.push(
-          `<rect x="${x}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" fill="${color}"><title>${key}: ${count}</title></rect>`,
+          `<rect x="${x}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="3" fill="${color}"><title>${key}: ${count}</title></rect>`,
         )
       }
       // thin labels every few days so the axis never crowds
@@ -379,20 +382,25 @@ function renderUserHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>geoplana - your memory at work</title>
 <style>
-  body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 32px; color: #111827; background: #f9fafb; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 20px 0 8px; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; margin: 40px auto; max-width: 1040px; padding: 0 20px; color: #111827; background: #f6f7f9; line-height: 1.55; }
+  h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 6px; }
+  h1::after { content: ""; display: block; width: 44px; height: 3px; border-radius: 2px; background: #16a34a; margin-top: 10px; }
+  h2 { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.08em; color: #4b5563; margin: 26px 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: #16a34a; flex: none; }
   .meta { color: #6b7280; font-size: 12px; margin: 0 0 16px; }
-  .chip { display: inline-block; background: #dcfce7; color: #166534; border-radius: 12px; padding: 4px 14px; font-size: 13px; margin: 0 6px 12px 0; }
-  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 16px 4px; overflow-x: auto; }
-  .board { margin: 0; padding-left: 22px; font-size: 14px; }
-  .facts { margin: 0; padding-left: 20px; font-size: 13px; color: #166534; }
-  .facts li { margin-bottom: 6px; }
-  .board li { margin-bottom: 14px; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .chip { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; border-radius: 10px; padding: 10px 16px; font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05); font-variant-numeric: tabular-nums; }
+  .card { background: #fff; border: 1px solid #eceef1; border-radius: 14px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04); padding: 10px 18px 6px; overflow-x: auto; }
+  .board { margin: 0; padding: 0; list-style: none; counter-reset: rank; font-size: 14px; }
+  .facts { margin: 0; padding: 0; list-style: none; font-size: 13px; color: #166534; }
+  .facts li { margin-bottom: 8px; padding-left: 16px; position: relative; }
+  .facts li::before { content: ""; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; border-radius: 2px; background: #16a34a; }
+  .board li { counter-increment: rank; margin-bottom: 16px; position: relative; padding-left: 34px; }
+  .board li::before { content: counter(rank); position: absolute; left: 0; top: 1px; width: 22px; height: 22px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 12px; font-weight: 650; display: flex; align-items: center; justify-content: center; }
   .row { display: flex; justify-content: space-between; gap: 16px; }
   .count { color: #6b7280; font-size: 12px; white-space: nowrap; }
   .track { background: #f3f4f6; border-radius: 4px; height: 8px; margin-top: 4px; }
-  .bar { background: #16a34a; border-radius: 4px; height: 8px; }
+  .bar { background: #16a34a; border-radius: 999px; height: 8px; }
   table { border-collapse: collapse; width: 100%; font-size: 12px; }
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #f3f4f6; vertical-align: top; }
   th { color: #6b7280; font-weight: 500; }
@@ -406,7 +414,7 @@ function renderUserHtml(
 <body>
 <h1>your memory at work</h1>
 <p class="meta">geoplana decision timeline - last ${options.days} days | generated ${esc(stamp(generatedAt))} | every number comes from your local query log</p>
-<div>${chips}</div>
+<div class="kpis">${chips}</div>
 ${note}
 <h2>recall activity by day</h2>
 <div class="card">${activitySvg(result) || '<p class="empty">no recall events in this window.</p>'}</div>

@@ -144,11 +144,12 @@ export function renderFlowHtml(view: FlowView, options: { days: number }): strin
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>geoplana session flow</title>
 <style>
-  body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 32px; color: #111827; background: #f9fafb; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .meta { color: #6b7280; font-size: 12px; margin: 0 0 16px; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; margin: 40px auto; max-width: 1040px; padding: 0 20px; color: #111827; background: #f6f7f9; line-height: 1.55; }
+  h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 6px; }
+  h1::after { content: ""; display: block; width: 44px; height: 3px; border-radius: 2px; background: #2563eb; margin-top: 10px; }
+  .meta { color: #6b7280; font-size: 12px; margin: 0 0 18px; }
   .flow { list-style: none; margin: 0; padding: 0; }
-  .flow li { background: #fff; border: 1px solid #e5e7eb; border-left-width: 4px; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }
+  .flow li { background: #fff; border: 1px solid #eceef1; border-left-width: 4px; border-radius: 12px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.05); padding: 12px 16px; margin-bottom: 10px; font-size: 13px; }
   .flow li.capture { border-left-color: #9ca3af; }
   .flow li.recall { border-left-color: #2563eb; }
   .flow li.decision { border-left-color: #16a34a; }
