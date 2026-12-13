@@ -111,6 +111,22 @@ check(
 )
 
 await client.close()
+
+// the bare-binary fallback (2026-12-12 glama instance failure): MCP
+// clients that spawn `geoplana` with NO arguments must still get a
+// server over piped stdio, not a usage printout and a dead connection.
+const bareTransport = new StdioClientTransport({
+  command: "node",
+  args: ["dist/cli/index.js"], // deliberately NO "mcp" argument
+  stderr: "inherit",
+  env: { ...process.env, GEOPLANA_HOME: home },
+})
+const bareClient = new Client({ name: "mcp-bare-smoke", version: "0.0.1" })
+await bareClient.connect(bareTransport)
+const bareTools = await bareClient.listTools()
+check("bare binary (no mcp arg) serves MCP over piped stdio", bareTools.tools.length === 11)
+await bareClient.close()
+
 rmSync(home, { recursive: true, force: true })
 console.log(failures === 0 ? "\nMCP SMOKE OK (self-contained)" : `\n${failures} FAILURES`)
 process.exit(failures ? 1 : 0)

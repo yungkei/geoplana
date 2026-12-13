@@ -243,21 +243,24 @@ const context = defineCommand({
     ),
 })
 
+/** shared by `geoplana mcp` and the bare-binary agent fallback below */
+async function serveMcp(): Promise<void> {
+  const p = open()
+  const { runMcpStdio } = await import("../mcp/server.js")
+  await runMcpStdio(p)
+  // housekeeping after the server is up; must never crash the stdio loop
+  if (loadConfig().retention.autoGc) {
+    try {
+      p.retention.gc()
+    } catch {
+      // GC failure is non-fatal
+    }
+  }
+}
+
 const mcp = defineCommand({
   meta: { name: "mcp", description: "Run the MCP server over stdio" },
-  run: async () => {
-    const p = open()
-    const { runMcpStdio } = await import("../mcp/server.js")
-    await runMcpStdio(p)
-    // housekeeping after the server is up; must never crash the stdio loop
-    if (loadConfig().retention.autoGc) {
-      try {
-        p.retention.gc()
-      } catch {
-        // GC failure is non-fatal
-      }
-    }
-  },
+  run: async () => serveMcp(),
 })
 
 const stats = defineCommand({
@@ -715,6 +718,18 @@ const main = defineCommand({
     description:
       "Universal external memory for AI agents - durable facts, decisions, and errors recalled across sessions and tools",
     version: APP_VERSION,
+  },
+  run: async () => {
+    // MCP clients (mcp-proxy, glama hosted instances) often spawn the bare
+    // binary with NO arguments. Piped stdio means an agent, not a human:
+    // serve MCP instead of printing usage and dying on "No command
+    // specified" - the 2026-12-12 glama instance failure was exactly this.
+    if (!process.stdout.isTTY) return serveMcp()
+    // interactive terminal: classic usage + exit 1
+    const text = await renderUsage(main, undefined)
+    process.stdout.write(`${text}\n`)
+    process.stderr.write("No command specified.\n")
+    process.exit(1)
   },
   subCommands: {
     save,

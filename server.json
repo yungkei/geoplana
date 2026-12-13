@@ -14,6 +14,7 @@
       "identifier": "@yungkei/geoplana",
       "version": "1.3.0",
       "runtimeHint": "npx",
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
       "transport": {
         "type": "stdio"
       }
