@@ -141,8 +141,8 @@ geoplana rescope [--dry-run]   # 把既有记忆重新归到共享 scope（别�
 geoplana stats            # 存储用量、记忆类型分布、namespace 分布
 geoplana stats --perf     # 另附各事件的延迟分位数与结果计数器
 geoplana stats --perf --event search,hook:recall:hits   # 只看指定指标事件
-geoplana report [--type timeline] [--days 30] [--json] [--html [--view dev]]   # 决策是否真的被召回、是否有用（别名: timeline）
-geoplana report --type flow [--session id] [--json] [--html]   # 会话因果：召回触发点、决策影响与纠偏（别名: flow）
+geoplana report [--type timeline] [--days 30] [--json] [--html [--view dev]]   # 决策是否真的被召回、是否有用
+geoplana report --type flow [--session id] [--json] [--html]   # 会话因果：召回触发点、决策影响与纠偏
 
 # 维护与集成
 geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰

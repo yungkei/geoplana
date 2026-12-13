@@ -358,60 +358,6 @@ async function runTimeline(args: {
   })
 }
 
-const timeline = defineCommand({
-  meta: {
-    name: "timeline",
-    description: "Check decisions I saved were actually recalled, and whether they helped",
-  },
-  args: {
-    days: { type: "string", description: "show the last N days (default 30)" },
-    limit: {
-      type: "string",
-      description: "max decision memories listed, newest first (default 20)",
-    },
-    all: { type: "boolean", default: false, description: "include superseded decisions (marked)" },
-    json: {
-      type: "boolean",
-      default: false,
-      description: "emit the same data as JSON for scripting",
-    },
-    html: {
-      type: "boolean",
-      default: false,
-      description: "write a self-contained HTML report (offline, no JS)",
-    },
-    output: { type: "string", description: "HTML output path (default geoplana-timeline.html)" },
-    view: {
-      type: "string",
-      description: "HTML report view: user (value highlights, default) or dev (troubleshooting)",
-    },
-  },
-  run: async ({ args }) => runTimeline(args),
-})
-
-const flow = defineCommand({
-  meta: {
-    name: "flow",
-    description:
-      "Show a session's conversation flow with memory recalls, decision impacts and corrections",
-  },
-  args: {
-    session: {
-      type: "string",
-      description: "session id to inspect; omitted = list recent sessions",
-    },
-    days: { type: "string", description: "show the last N days (default 30)" },
-    json: { type: "boolean", default: false, description: "emit nodes and edges as JSON" },
-    html: {
-      type: "boolean",
-      default: false,
-      description: "write a self-contained HTML flow report",
-    },
-    output: { type: "string", description: "HTML output path (default geoplana-flow.html)" },
-  },
-  run: async ({ args }) => runFlow(args),
-})
-
 async function runFlow(args: {
   session?: string
   days?: string
@@ -444,10 +390,11 @@ async function runFlow(args: {
 /**
  * The report umbrella: ONE canonical entry for the observability family.
  * New report types arrive as new --type values instead of new top-level
- * commands; timeline and flow stay as compatibility aliases. --type
- * selects the DATA MODEL (never conflated with timeline's --view, which
- * only picks the rendering style), and flags are validated per type so
- * there is no polymorphic behavior.
+ * commands. There are no standalone timeline/flow commands: 1.3.0 is
+ * unpublished, so the umbrella is the ONLY entry. --type selects the
+ * DATA MODEL (never conflated with timeline's --view, which only picks
+ * the rendering style), and flags are validated per type so there is no
+ * polymorphic behavior.
  */
 const report = defineCommand({
   meta: {
@@ -830,8 +777,6 @@ const main = defineCommand({
     import: importCmd,
     mcp,
     stats,
-    timeline,
-    flow,
     report,
     gc,
     migrate,
