@@ -193,6 +193,15 @@ export class MemoryService {
     // keep-both means the conflict detection fired a false positive. The
     // distribution is the precision measurement of conflict detection.
     this.storage.recordMetric(`resolve:${parsed.action}`, 1)
+    // P2 flow evidence: the correction becomes a note episode so the
+    // session flow can render a paired correction node
+    this.writeFlowNote({
+      event: "resolve",
+      action: parsed.action,
+      ids: [parsed.newId, parsed.oldId],
+      sessionId: parsed.sessionId,
+      namespace: newMem.namespace,
+    })
     return { action: parsed.action, newId: parsed.newId, oldId: parsed.oldId }
   }
 
@@ -367,7 +376,9 @@ export class MemoryService {
     const hits = found.episode.metadata.hits
     if (!Array.isArray(hits)) return
     const next = hits.map((h, i) =>
-      i === found.index && typeof h === "object" && h !== null ? { ...h, ...flags } : h,
+      i === found.index && typeof h === "object" && h !== null
+        ? { ...h, ...flags, at: Date.now() }
+        : h,
     )
     try {
       this.storage.updateEpisodeMetadata(found.episode.id, { hits: next })
@@ -377,7 +388,52 @@ export class MemoryService {
   }
 
   update(id: string, patch: UpdateMemoryInput): Memory | null {
-    return this.storage.updateMemory(id, UpdateMemoryInputSchema.parse(patch))
+    const parsed = UpdateMemoryInputSchema.parse(patch)
+    const updated = this.storage.updateMemory(id, parsed)
+    if (updated) {
+      this.writeFlowNote({
+        event: "update",
+        action: "update",
+        ids: [id],
+        sessionId: parsed.sessionId,
+        namespace: updated.namespace,
+      })
+    }
+    return updated
+  }
+
+  /**
+   * P2 flow evidence (docs/FLOW-DESIGN.md section 5): corrections are
+   * recorded as note episodes so the session flow can render a PAIRED
+   * correction node. Additive and best-effort: a failed note never
+   * breaks the correction itself. The session id comes from the
+   * optional input - without it the note stays session-less and is not
+   * attributed to any session's flow (attribution is never guessed).
+   */
+  private writeFlowNote(input: {
+    event: "resolve" | "update"
+    action: string
+    ids: string[]
+    sessionId?: string
+    namespace: string
+  }): void {
+    const now = Date.now()
+    try {
+      this.storage.insertEpisode({
+        id: uuidv7(),
+        namespace: input.namespace,
+        sessionId: input.sessionId ?? null,
+        kind: "note",
+        content: `${input.event} ${input.action}: ${input.ids.join(", ")}`,
+        metadata: { event: input.event, action: input.action, ids: input.ids },
+        contentHash: contentHash(`flow-note:${now}:${input.ids.join(",")}:${input.action}`),
+        createdAt: now,
+        compressed: false,
+        digest: null,
+      })
+    } catch {
+      // evidence is best-effort; the correction itself already succeeded
+    }
   }
 
   delete(id: string): boolean {

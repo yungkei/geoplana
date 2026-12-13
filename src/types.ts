@@ -95,6 +95,8 @@ export const UpdateMemoryInputSchema = z.object({
   type: MemoryTypeSchema.optional(),
   tags: z.array(z.string()).max(32).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  /** session the correction happened in - attributes the flow's correction node */
+  sessionId: z.string().optional(),
   importance: z.number().min(0).max(1).optional(),
   pinned: z.boolean().optional(),
 })
@@ -221,6 +223,8 @@ export interface ConflictCandidate {
 export const ResolveConflictInputSchema = z.object({
   newId: z.string().describe("the newly saved memory"),
   oldId: z.string().describe("the conflicting existing memory"),
+  /** session the resolution happened in - attributes the flow's correction node */
+  sessionId: z.string().optional(),
   action: z
     .enum(["keep-new", "keep-old", "keep-both"])
     .describe(

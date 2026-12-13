@@ -395,6 +395,8 @@ export class SqliteStorage implements Storage {
                   : hit.used === true
                     ? "used"
                     : "unlabeled",
+            // P2: when the outcome was written back onto this hit
+            ...(typeof hit.at === "number" ? { feedbackAt: hit.at } : {}),
           }))
         nodes.push({
           kind: "recall",
@@ -405,6 +407,30 @@ export class SqliteStorage implements Storage {
         })
       } else if (row.kind === "compaction_snapshot") {
         nodes.push({ kind: "compact", id: `e:${row.id}`, at: row.created_at })
+      } else if (row.kind === "note") {
+        // P2 correction notes become paired correction nodes; any other
+        // note stays a plain capture
+        const metadata = JSON.parse(row.metadata) as Record<string, unknown>
+        if (metadata.event === "resolve" || metadata.event === "update") {
+          nodes.push({
+            kind: "correction",
+            id: `e:${row.id}`,
+            at: row.created_at,
+            event: metadata.event,
+            action: typeof metadata.action === "string" ? metadata.action : metadata.event,
+            ids: Array.isArray(metadata.ids)
+              ? metadata.ids.filter((x): x is string => typeof x === "string")
+              : [],
+          })
+        } else {
+          nodes.push({
+            kind: "capture",
+            id: `e:${row.id}`,
+            at: row.created_at,
+            text: row.content,
+            episodeKind: row.kind,
+          })
+        }
       } else {
         nodes.push({
           kind: "capture",
@@ -438,6 +464,7 @@ export class SqliteStorage implements Storage {
       recall: 1,
       decision: 2,
       compact: 3,
+      correction: 4,
     }
     nodes.sort((a, b) => a.at - b.at || kindOrder[a.kind] - kindOrder[b.kind])
     return { mode: "flow", session: input.sessionId, nodes, compressedSkipped, truncated }

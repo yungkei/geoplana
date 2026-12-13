@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { renderFlowHtml, renderFlowText, renderSessionsText } from "../src/cli/flow.js"
 import { influenceEdges } from "../src/core/flow.js"
+import { Geoplana } from "../src/core/geoplana.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
 import type { Memory } from "../src/types.js"
@@ -210,5 +211,118 @@ describe("flow rendering", () => {
     if (empty.mode === "flow") {
       expect(renderFlowText({ ...empty, edges: [] })).toContain("no events for session nope")
     }
+  })
+})
+
+describe("flow P2 corrections", () => {
+  it("resolve writes a paired correction node; session-less notes are never attributed", () => {
+    const storage = makeStorage()
+    const p = new Geoplana(storage)
+    const a = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Memcached，运维更熟悉",
+    }).memory
+    const b = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "缓存方案确定为 Valkey，部署更简单",
+    }).memory
+    p.memories.resolve({ newId: b.id, oldId: a.id, action: "keep-new", sessionId: "s-corr" })
+    const flow = storage.sessionFlow({ sessionId: "s-corr", sinceMs: NOW - 60 * MIN })
+    if (flow.mode !== "flow") return
+    const correction = flow.nodes.find((n) => n.kind === "correction")
+    expect(correction).toBeDefined()
+    if (correction?.kind === "correction") {
+      expect(correction.action).toBe("keep-new")
+      expect(correction.ids).toEqual([b.id, a.id])
+    }
+    // without a session id the note must not leak into any session's flow
+    const c = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "日志采用 JSON 格式输出，便于采集",
+    }).memory
+    const d = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "日志采用 JSON 格式输出，兼顾可读性",
+    }).memory
+    p.memories.resolve({ newId: d.id, oldId: c.id, action: "keep-both" })
+    const other = storage.sessionFlow({ sessionId: "s-other", sinceMs: NOW - 60 * MIN })
+    if (other.mode === "flow") {
+      expect(other.nodes.some((n) => n.kind === "correction")).toBe(false)
+    }
+    p.close()
+  })
+
+  it("update writes an update correction node", () => {
+    const storage = makeStorage()
+    const p = new Geoplana(storage)
+    const m = p.memories.save({
+      namespace: "global",
+      type: "decision",
+      content: "use qdrant local mode",
+    }).memory
+    p.memories.update(m.id, { content: "use qdrant local mode for the bench", sessionId: "s-upd" })
+    const flow = storage.sessionFlow({ sessionId: "s-upd", sinceMs: NOW - 60 * MIN })
+    if (flow.mode !== "flow") return
+    const correction = flow.nodes.find((n) => n.kind === "correction")
+    expect(correction).toBeDefined()
+    if (correction?.kind === "correction") {
+      expect(correction.event).toBe("update")
+      expect(correction.ids).toEqual([m.id])
+    }
+    p.close()
+  })
+
+  it("correction nodes link to the decision they correct", () => {
+    const storage = makeStorage()
+    episode(storage, "e2", "s1", NOW - 20 * MIN, "adopting qdrant")
+    insertMemory(storage, "mD", "use qdrant local mode for the bench", {
+      type: "decision",
+      sourceEpisodeId: "e2",
+      at: NOW - 10 * MIN,
+    })
+    // a resolve note naming that decision
+    storage.insertEpisode({
+      id: "n1",
+      namespace: "global",
+      sessionId: "s1",
+      kind: "note",
+      content: "resolve keep-new",
+      metadata: { event: "resolve", action: "keep-new", ids: ["mD"] },
+      contentHash: "nh-n1",
+      createdAt: NOW - 5 * MIN,
+      compressed: false,
+      digest: null,
+    })
+    const flow = storage.sessionFlow({ sessionId: "s1", sinceMs: NOW - 60 * MIN })
+    if (flow.mode !== "flow") return
+    const html = renderFlowHtml({ ...flow, edges: [] }, { days: 30 })
+    expect(html).toContain('href="#n-m:mD"')
+    expect(html).toContain("corrects")
+    const text = renderFlowText({ ...flow, edges: [] })
+    expect(text).toContain("correction(resolve) keep-new")
+    expect(text).toContain("corrects")
+  })
+
+  it("feedback write-back carries its timestamp onto the recall hit", () => {
+    const storage = makeStorage()
+    const p = new Geoplana(storage)
+    insertMemory(storage, "mX", "qdrant local mode works well for bench recall")
+    episode(storage, "q1", "s1", NOW - 30 * MIN, "qdrant?", "query", [
+      { id: "mX", rank: 1, branch: "fts" },
+    ])
+    p.memories.feedback({ id: "mX", useful: true })
+    const flow = storage.sessionFlow({ sessionId: "s1", sinceMs: NOW - 60 * MIN })
+    if (flow.mode !== "flow") return
+    const recall = flow.nodes.find((n) => n.kind === "recall")
+    expect(recall).toBeDefined()
+    if (recall?.kind === "recall") {
+      expect(recall.hits[0]!.outcome).toBe("useful")
+      expect(recall.hits[0]!.feedbackAt).toBeTypeOf("number")
+    }
+    p.close()
   })
 })

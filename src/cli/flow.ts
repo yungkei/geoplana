@@ -2,7 +2,7 @@
 // zero-JS HTML vertical flow. Influence associations link to their
 // recall node with plain anchors - no scripts anywhere.
 import type { FlowEdge } from "../core/flow.js"
-import type { SessionFlowResult } from "../storage/storage.js"
+import type { FlowNode, SessionFlowResult } from "../storage/storage.js"
 import { oneLine, stamp } from "./timeline.js"
 import { esc } from "./timeline-html.js"
 
@@ -37,6 +37,11 @@ export function renderFlowText(view: FlowView): string {
   if (view.nodes.length === 0) return `no events for session ${view.session} in the window\n`
   const byDecision = new Map(view.edges.map((e) => [e.to, e]))
   const atOf = new Map(view.nodes.map((n) => [n.id, n.at]))
+  const decisionByRawId = new Map(
+    view.nodes
+      .filter((n): n is Extract<FlowNode, { kind: "decision" }> => n.kind === "decision")
+      .map((n) => [n.id.slice(2), n]),
+  )
   const header =
     `session ${view.session}  |  ${view.nodes.length} events` +
     (view.truncated ? " (truncated)" : "") +
@@ -50,9 +55,21 @@ export function renderFlowText(view: FlowView): string {
     } else if (node.kind === "recall") {
       lines.push(`${stamp(node.at)}  recall     "${oneLine(node.query, 60)}"`)
       for (const hit of node.hits.slice(0, 5)) {
-        lines.push(`      ${hit.id}  rank ${hit.rank} ${hit.branch} ${hit.outcome}`)
+        const rated = hit.feedbackAt ? ` @${stamp(hit.feedbackAt)}` : ""
+        lines.push(`      ${hit.id}  rank ${hit.rank} ${hit.branch} ${hit.outcome}${rated}`)
       }
       if (node.hits.length > 5) lines.push(`      (+${node.hits.length - 5} more hits)`)
+    } else if (node.kind === "correction") {
+      lines.push(
+        `${stamp(node.at)}  correction(${node.event}) ${node.action}  ${node.ids.join(", ")}`,
+      )
+      for (const id of node.ids) {
+        const decision = decisionByRawId.get(id)
+        if (decision)
+          lines.push(
+            `      corrects ${stamp(decision.at)} decision "${oneLine(decision.text, 50)}"`,
+          )
+      }
     } else {
       const superseded = node.supersededBy ? " [superseded]" : ""
       lines.push(`${stamp(node.at)}  decision   "${oneLine(node.text, 70)}"${superseded}`)
@@ -71,6 +88,11 @@ export function renderFlowText(view: FlowView): string {
 export function renderFlowHtml(view: FlowView, options: { days: number }): string {
   const byDecision = new Map(view.edges.map((e) => [e.to, e]))
   const atOf = new Map(view.nodes.map((n) => [n.id, n.at]))
+  const decisionByRawId = new Map(
+    view.nodes
+      .filter((n): n is Extract<FlowNode, { kind: "decision" }> => n.kind === "decision")
+      .map((n) => [n.id.slice(2), n]),
+  )
   const items = view.nodes
     .map((node) => {
       const anchor = `n-${node.id}`
@@ -83,12 +105,23 @@ export function renderFlowHtml(view: FlowView, options: { days: number }): strin
       if (node.kind === "recall") {
         const visible = node.hits.slice(0, 5)
         const hitHtml = (hit: (typeof node.hits)[number]): string =>
-          `<span class="hit"><span class="swatch" style="background:${OUTCOME_COLOR[hit.outcome] ?? "#9ca3af"}"></span>${esc(hit.id)} rank ${hit.rank} ${esc(hit.branch)} ${esc(hit.outcome)}</span>`
+          `<span class="hit"><span class="swatch" style="background:${OUTCOME_COLOR[hit.outcome] ?? "#9ca3af"}"></span>${esc(hit.id)} rank ${hit.rank} ${esc(hit.branch)} ${esc(hit.outcome)}${hit.feedbackAt ? ` <span class="t">@${esc(stamp(hit.feedbackAt))}</span>` : ""}</span>`
         const more =
           node.hits.length > 5
             ? `<details><summary>+${node.hits.length - 5} more hits</summary>${node.hits.slice(5).map(hitHtml).join(" ")}</details>`
             : ""
         return `<li id="${esc(anchor)}" class="recall"><span class="t">${esc(stamp(node.at))}</span> <strong>recall</strong> "${esc(oneLine(node.query, 90))}"<div class="hits">${visible.map(hitHtml).join(" ")}${more}</div></li>`
+      }
+      if (node.kind === "correction") {
+        const links = node.ids
+          .map((id) => {
+            const decision = decisionByRawId.get(id)
+            return decision
+              ? `<a href="#${esc(`n-m:${id}`)}">corrects ${esc(stamp(decision.at))} decision</a>`
+              : esc(id)
+          })
+          .join(" | ")
+        return `<li id="${esc(anchor)}" class="correction"><span class="t">${esc(stamp(node.at))}</span> <strong>correction</strong> ${esc(node.event)} ${esc(node.action)}<div class="corr">${links}</div></li>`
       }
       const superseded = node.supersededBy ? " [superseded]" : ""
       const edge = byDecision.get(node.id)
@@ -119,6 +152,9 @@ export function renderFlowHtml(view: FlowView, options: { days: number }): strin
   .flow li.capture { border-left-color: #9ca3af; }
   .flow li.recall { border-left-color: #2563eb; }
   .flow li.decision { border-left-color: #16a34a; }
+  .flow li.correction { border-left-color: #d97706; }
+  .corr { margin-top: 6px; color: #92400e; font-size: 12px; }
+  .corr a { color: #2563eb; }
   .flow li.compact { border-left-color: #d1d5db; color: #6b7280; }
   .t { color: #6b7280; font-size: 12px; margin-right: 6px; }
   .hits { margin-top: 6px; font-size: 12px; }

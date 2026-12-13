@@ -96,6 +96,8 @@ export interface FlowHit {
   rank: number
   branch: string
   outcome: "useful" | "useless" | "used" | "unlabeled"
+  /** when the outcome was written back (P2); older logs have none */
+  feedbackAt?: number
 }
 
 /** node ids are prefixed (e:/m:) so episode and memory ids never collide */
@@ -111,6 +113,8 @@ export type FlowNode =
       sourceEpisodeId: string | null
       supersededBy: string | null
     }
+  /** P2 paired correction: a resolve/update note episode with its memory ids */
+  | { kind: "correction"; id: string; at: number; event: string; action: string; ids: string[] }
 
 export interface SessionSummary {
   id: string
