@@ -298,17 +298,18 @@ export class SqliteStorage implements Storage {
     sinceMs: number
     limit: number
     includeSuperseded: boolean
+    type?: string
   }): DecisionTimelineResult {
     // decisions newest-first inside the window; superseded rows join only
     // on request (they are marked in the output by the caller)
     const rows = this.db
       .prepare(
         `SELECT * FROM memories
-          WHERE type = 'decision' AND created_at >= ?
+          WHERE type = ? AND created_at >= ?
             ${input.includeSuperseded ? "" : "AND superseded_by IS NULL"}
           ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       )
-      .all(input.sinceMs, input.limit) as MemoryRow[]
+      .all(input.type ?? "decision", input.sinceMs, input.limit) as MemoryRow[]
     const decisions = rows.map(rowToMemory)
     if (decisions.length === 0) return { decisions: [], compressedSkipped: 0 }
 
@@ -366,6 +367,42 @@ export class SqliteStorage implements Storage {
       }
     }
     return { decisions: entries, compressedSkipped }
+  }
+
+  recallContinuity(input: { sinceMs: number }): {
+    sessions: number
+    projects: number
+    snapshots: number
+  } {
+    const sessions = new Set<string>()
+    const projects = new Set<string>()
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, namespace, metadata FROM episodes
+          WHERE kind = 'query' AND created_at >= ?`,
+      )
+      .all(input.sinceMs) as Array<{
+      session_id: string | null
+      namespace: string
+      metadata: string
+    }>
+    for (const row of rows) {
+      if (row.session_id) sessions.add(row.session_id)
+      const namespaces = [row.namespace]
+      const metadata = JSON.parse(row.metadata) as { namespaces?: unknown }
+      if (Array.isArray(metadata.namespaces)) {
+        namespaces.push(...metadata.namespaces.filter((n): n is string => typeof n === "string"))
+      }
+      for (const ns of namespaces) {
+        if (ns.startsWith("project:")) projects.add(ns)
+      }
+    }
+    const snapshots = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM episodes WHERE kind = 'compaction_snapshot' AND created_at >= ?`,
+      )
+      .get(input.sinceMs) as { n: number }
+    return { sessions: sessions.size, projects: projects.size, snapshots: snapshots.n }
   }
 
   sessionFlow(input: { sessionId?: string; sinceMs: number; limit?: number }): SessionFlowResult {

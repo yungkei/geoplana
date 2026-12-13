@@ -29,8 +29,10 @@ export const ConfigSchema = z.object({
       expansion: z.boolean().default(true),
       /** memories returned per recall injection */
       limit: z.number().int().min(1).max(20).default(3),
+      /** print a one-line stderr notice whenever a recall surfaces memories */
+      notice: z.boolean().default(false),
     })
-    .default({ intent: true, expansion: true, limit: 3 }),
+    .default({ intent: true, expansion: true, limit: 3, notice: false }),
   metrics: z
     .object({
       /**

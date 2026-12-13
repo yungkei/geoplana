@@ -94,6 +94,9 @@ function dispatch(
       // real-world signal for/against semantic search investments
       p.storage.recordMetric("hook:recall:hits", hits.length)
       if (hits.length === 0) return { json: { hits: 0, intent: profile.intent } }
+      // recall.notice: make the middleware's work visible to the user -
+      // one short stderr line, never on stdout (hook JSON stays clean)
+      if (p.config.recall.notice) console.error(`[geoplana] recalled ${hits.length} memories`)
       // the id rides along with each line: without it the agent has no way
       // to call memory_feedback on an injected hit, so outcomes were never
       // labeled and the self-tuning evidence gate could never open

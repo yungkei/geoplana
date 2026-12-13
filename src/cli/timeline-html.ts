@@ -272,7 +272,15 @@ ${bars}
 
 function renderUserHtml(
   result: DecisionTimelineResult,
-  options: { days: number; queryLog: boolean; generatedAt?: number },
+  options: {
+    days: number
+    queryLog: boolean
+    generatedAt?: number
+    /** storage-derived continuity evidence (sessions/projects/snapshots) */
+    continuity?: { sessions: number; projects: number; snapshots: number }
+    /** memory type being reported (default decision) */
+    type?: string
+  },
 ): string {
   const summary = summarize(result)
   const generatedAt = options.generatedAt ?? Date.now()
@@ -281,7 +289,9 @@ function renderUserHtml(
   const labeled = summary.useful + summary.useless
   const recalledDecisions = result.decisions.filter((e) => e.recalls.length > 0).length
   const chips = [
-    `${summary.decisions} decisions saved`,
+    options.type && options.type !== "decision"
+      ? `${summary.decisions} ${options.type} memories saved`
+      : `${summary.decisions} decisions saved`,
     `${recalledDecisions} recalled (${pct(recalledDecisions, summary.decisions)})`,
     `${summary.recalls} recalls`,
     `${summary.useful} rated useful (${pct(summary.useful, summary.recalls)})`,
@@ -331,13 +341,36 @@ function renderUserHtml(
   const usefulTable =
     usefulEvents.length === 0
       ? `<p class="empty">no useful-rated recalls yet - label outcomes with memory_feedback and they will show up here.</p>`
-      : `<table><thead><tr><th>when</th><th>query</th><th>decision that helped</th><th>rank</th><th>branch</th></tr></thead>
+      : `<table><thead><tr><th>when</th><th>query</th><th>${options.type && options.type !== "decision" ? `${esc(options.type)} that helped` : "decision that helped"}</th><th>rank</th><th>branch</th></tr></thead>
 <tbody>${usefulEvents
           .map(
             ({ recall, decision }) =>
               `<tr><td>${esc(stamp(recall.at))}</td><td class="query">${esc(recall.query)}</td><td>${esc(oneLine(decision, 60))}</td><td>${recall.rank}</td><td>${esc(recall.branch)}</td></tr>`,
           )
           .join("\n")}</tbody></table>`
+
+  // continuity evidence: the middleware has been working all along -
+  // sessions/projects covered, compaction rescues, and how old the
+  // oldest still-recalled decision is (persistence made tangible)
+  let continuityCard = ""
+  if (options.continuity) {
+    const c = options.continuity
+    const recalledAges = result.decisions
+      .filter((entry) => entry.recalls.length > 0)
+      .map((entry) => entry.memory.createdAt)
+    const oldestDays =
+      recalledAges.length > 0
+        ? Math.max(0, Math.floor((generatedAt - Math.min(...recalledAges)) / 86_400_000))
+        : null
+    const facts = [
+      `your memories worked in ${c.sessions} session${c.sessions === 1 ? "" : "s"}${c.projects > 0 ? ` across ${c.projects} project${c.projects === 1 ? "" : "s"}` : ""}`,
+      `${c.snapshots} compaction snapshot${c.snapshots === 1 ? "" : "s"} rescued`,
+      oldestDays !== null
+        ? `oldest recalled decision: ${oldestDays} day${oldestDays === 1 ? "" : "s"} old`
+        : "no recalled decisions yet in this window",
+    ]
+    continuityCard = `<h2>continuity</h2><div class="card" style="padding-top:16px;padding-bottom:16px"><ul class="facts">${facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`
+  }
 
   return `<!doctype html>
 <html lang="en">
@@ -353,6 +386,8 @@ function renderUserHtml(
   .chip { display: inline-block; background: #dcfce7; color: #166534; border-radius: 12px; padding: 4px 14px; font-size: 13px; margin: 0 6px 12px 0; }
   .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 16px 4px; overflow-x: auto; }
   .board { margin: 0; padding-left: 22px; font-size: 14px; }
+  .facts { margin: 0; padding-left: 20px; font-size: 13px; color: #166534; }
+  .facts li { margin-bottom: 6px; }
   .board li { margin-bottom: 14px; }
   .row { display: flex; justify-content: space-between; gap: 16px; }
   .count { color: #6b7280; font-size: 12px; white-space: nowrap; }
@@ -375,10 +410,11 @@ function renderUserHtml(
 ${note}
 <h2>recall activity by day</h2>
 <div class="card">${activitySvg(result) || '<p class="empty">no recall events in this window.</p>'}</div>
-<h2>most helpful decisions</h2>
+<h2>most helpful ${options.type && options.type !== "decision" ? `${esc(options.type)} memories` : "decisions"}</h2>
 <div class="card" style="padding-top:16px;padding-bottom:16px">${leaderboard}</div>
 <h2>useful recalls - which query helped, and when</h2>
 <div class="card" style="padding-top:16px;padding-bottom:16px">${usefulTable}</div>
+${continuityCard}
 <p class="legend">activity bars:<span class="swatch" style="background:#16a34a"></span>useful<span class="swatch" style="background:#dc2626"></span>useless<span class="swatch" style="background:#9ca3af"></span>unlabeled | troubleshooting view: geoplana timeline --html --view dev</p>
 </body>
 </html>
@@ -388,7 +424,14 @@ ${note}
 /** view dispatcher: "user" (default, value report) or "dev" (troubleshooting) */
 export function renderTimelineHtml(
   result: DecisionTimelineResult,
-  options: { days: number; queryLog: boolean; generatedAt?: number; view?: "user" | "dev" },
+  options: {
+    days: number
+    queryLog: boolean
+    generatedAt?: number
+    view?: "user" | "dev"
+    continuity?: { sessions: number; projects: number; snapshots: number }
+    type?: string
+  },
 ): string {
   return options.view === "dev" ? renderDevHtml(result, options) : renderUserHtml(result, options)
 }

@@ -219,6 +219,7 @@ geoplana rescope             # 执行
 | `recall.intent`   | 对召回提示做意图识别（关键词启发式，无 LLM），并对匹配的记忆类型做加权；`false` 关闭加权 |
 | `recall.expansion` | 用概念同义词与意图相关词扩展检索查询（本地，无模型）；`false` 关闭扩展                |
 | `recall.limit`    | 每次召回注入返回的记忆条数                                                            |
+| `recall.notice`   | 召回命中时向 stderr 打一行提示（默认 `false`，可直观看到中间件在工作）              |
 | `optimizer.enabled` | MCP server 启动时自动跑自迭代优化器（默认关闭；`geoplana autotune` 可手动执行）       |
 | `optimizer.windowDays` | 优化器回放证据的窗口天数                                                       |
 | `hotDays`        | episodes 原文可检索的热窗口天数                       |

@@ -225,6 +225,8 @@ export interface Storage {
     sinceMs: number
     limit: number
     includeSuperseded: boolean
+    /** memory type to report on (default "decision"; preference/instruction/etc. work too) */
+    type?: string
   }): DecisionTimelineResult
   /**
    * Session conversation flow (docs/FLOW-DESIGN.md): with no sessionId,
@@ -237,6 +239,17 @@ export interface Storage {
    * absent. Strictly read-only.
    */
   sessionFlow(input: { sessionId?: string; sinceMs: number; limit?: number }): SessionFlowResult
+  /**
+   * Continuity evidence for the user-facing value report: how many
+   * distinct sessions (and projects, from query-log namespaces) used
+   * memories in the window, and how many compaction snapshots were
+   * rescued. Read-only, derived from the same query log.
+   */
+  recallContinuity(input: { sinceMs: number }): {
+    sessions: number
+    projects: number
+    snapshots: number
+  }
 
   // -- episodes ------------------------------------------------------------
   insertEpisode(episode: Episode): void

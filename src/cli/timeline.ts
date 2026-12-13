@@ -61,15 +61,17 @@ export function stamp(ms: number): string {
 
 export function renderTimeline(
   result: DecisionTimelineResult,
-  options: { days: number; queryLog: boolean },
+  options: { days: number; queryLog: boolean; type?: string },
 ): string {
   const { days } = options
   if (result.decisions.length === 0) return `no decision memories in the last ${days} days\n`
 
+  const heading =
+    options.type && options.type !== "decision" ? `${options.type} timeline` : "decision timeline"
   const summary = summarize(result)
   const labeled = summary.useful + summary.useless
   const lines: string[] = [
-    `decision timeline - last ${days} days (${summary.decisions} decisions, ${summary.recalls} queries, ${labeled} labeled)`,
+    `${heading} - last ${days} days (${summary.decisions} decisions, ${summary.recalls} queries, ${labeled} labeled)`,
   ]
   if (!options.queryLog) {
     // design rule: never invent recall lines from counters - say why the

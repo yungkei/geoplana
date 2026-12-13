@@ -331,6 +331,7 @@ async function runTimeline(args: {
   html?: boolean
   output?: string
   view?: string
+  memoryType?: string
 }): Promise<void> {
   return withGeoplana((p) => {
     const days = args.days ? Number(args.days) : 30
@@ -340,6 +341,7 @@ async function runTimeline(args: {
       sinceMs,
       limit,
       includeSuperseded: args.all === true,
+      type: args.memoryType,
     })
     const queryLog = loadConfig().metrics.queryLog !== false
     if (args.html) {
@@ -347,6 +349,8 @@ async function runTimeline(args: {
         days,
         queryLog,
         view: args.view === "dev" ? "dev" : "user",
+        continuity: p.storage.recallContinuity({ sinceMs }),
+        type: args.memoryType,
       })
       const outputPath = resolvePath(args.output ?? "geoplana-timeline.html")
       writeFileSync(outputPath, html, "utf8")
@@ -354,7 +358,7 @@ async function runTimeline(args: {
       return
     }
     if (args.json) return print(timelineJson(result, days, sinceMs))
-    process.stdout.write(renderTimeline(result, { days, queryLog }))
+    process.stdout.write(renderTimeline(result, { days, queryLog, type: args.memoryType }))
   })
 }
 
@@ -427,6 +431,10 @@ const report = defineCommand({
     },
     output: { type: "string", description: "HTML output path" },
     view: { type: "string", description: "timeline only: HTML view user (default) or dev" },
+    memoryType: {
+      type: "string",
+      description: "timeline only: memory type to report on (default decision)",
+    },
   },
   run: async ({ args }) => {
     if (args.type === "timeline") {
@@ -608,9 +616,13 @@ const setup = defineCommand({
   run: async ({ args }) => {
     const { installClaudeCode, installOpencode } = await import("../hooks/install.js")
     if (args.agent === "claude-code" || args.agent === "claude") {
-      print(installClaudeCode({ dryRun: args.dryRun }))
+      const result = installClaudeCode({ dryRun: args.dryRun })
+      // first-run proof: point the user at the value report so the
+      // middleware's existence is felt immediately, not assumed
+      print(args.dryRun ? result : { ...result, next: "watch it work: geoplana report --html" })
     } else if (args.agent === "opencode") {
-      print(installOpencode({ dryRun: args.dryRun }))
+      const result = installOpencode({ dryRun: args.dryRun })
+      print(args.dryRun ? result : { ...result, next: "watch it work: geoplana report --html" })
     } else {
       process.stderr.write(`unknown agent: ${args.agent}\n`)
       process.exit(2)
