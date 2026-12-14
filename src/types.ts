@@ -76,52 +76,80 @@ export interface Episode {
 // ---------------------------------------------------------------------------
 
 export const SaveMemoryInputSchema = z.object({
-  namespace: z.string().min(1),
-  type: MemoryTypeSchema,
-  content: z.string().min(1),
-  summary: z.string().optional(),
-  tags: z.array(z.string()).max(32).default([]),
-  metadata: z.record(z.string(), z.unknown()).default({}),
-  importance: z.number().min(0).max(1).default(0.5),
-  pinned: z.boolean().default(false),
+  namespace: z
+    .string()
+    .min(1)
+    .describe("scope for the memory (global, project:/repo, session:<id>)"),
+  type: MemoryTypeSchema.describe(
+    "memory type: fact | preference | decision | context | instruction | error",
+  ),
+  content: z.string().min(1).describe("full memory text"),
+  summary: z.string().optional().describe("optional short summary shown in lists"),
+  tags: z.array(z.string()).max(32).default([]).describe("free-form tags for filtering (max 32)"),
+  metadata: z.record(z.string(), z.unknown()).default({}).describe("arbitrary JSON metadata"),
+  importance: z
+    .number()
+    .min(0)
+    .max(1)
+    .default(0.5)
+    .describe("importance 0..1 used in ranking (default 0.5)"),
+  pinned: z
+    .boolean()
+    .default(false)
+    .describe("pinned memories are never evicted and lead the session-start bundle"),
   supersedes: z.string().optional().describe("id of an existing memory this one replaces"),
-  sourceEpisodeId: z.string().optional(),
+  sourceEpisodeId: z
+    .string()
+    .optional()
+    .describe("id of the episode this memory was extracted from"),
 })
 export type SaveMemoryInput = z.input<typeof SaveMemoryInputSchema>
 
-export const UpdateMemoryInputSchema = z.object({
-  content: z.string().min(1).optional(),
-  summary: z.string().nullable().optional(),
-  type: MemoryTypeSchema.optional(),
-  tags: z.array(z.string()).max(32).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-  /** session the correction happened in - attributes the flow's correction node */
-  sessionId: z.string().optional(),
-  importance: z.number().min(0).max(1).optional(),
-  pinned: z.boolean().optional(),
-})
+export const UpdateMemoryInputSchema = z
+  .object({
+    content: z.string().min(1).optional().describe("new memory text"),
+    summary: z.string().nullable().optional().describe("new summary, or null to clear it"),
+    type: MemoryTypeSchema.optional().describe("new memory type"),
+    tags: z.array(z.string()).max(32).optional().describe("replace tags (max 32)"),
+    metadata: z.record(z.string(), z.unknown()).optional().describe("replace metadata object"),
+    /** session the correction happened in - attributes the flow's correction node */
+    sessionId: z
+      .string()
+      .optional()
+      .describe("session the correction happened in (flow attribution)"),
+    importance: z.number().min(0).max(1).optional().describe("new importance 0..1"),
+    pinned: z.boolean().optional().describe("pin/unpin the memory"),
+  })
+  .describe("fields to update on the memory")
 export type UpdateMemoryInput = z.input<typeof UpdateMemoryInputSchema>
 
 export const SearchInputSchema = z.object({
-  query: z.string().min(1),
+  query: z.string().min(1).describe("search text (any language)"),
   namespaces: z
     .array(z.string())
     .max(32)
     .optional()
     .describe("filter to these namespaces; omitted = all"),
-  types: z.array(MemoryTypeSchema).max(6).optional(),
-  tags: z.array(z.string()).max(32).optional(),
+  types: z.array(MemoryTypeSchema).max(6).optional().describe("only these memory types"),
+  tags: z.array(z.string()).max(32).optional().describe("require all these tags"),
   /** soft-relevant memory types: boosted in ranking, never filtered out */
-  boostTypes: z.array(MemoryTypeSchema).max(6).optional(),
-  limit: z.number().int().min(1).max(100).default(10),
-  includeEpisodes: z.boolean().default(true),
-  includeSuperseded: z.boolean().default(false),
+  boostTypes: z
+    .array(MemoryTypeSchema)
+    .max(6)
+    .optional()
+    .describe("types to soft-boost in ranking, never filtered"),
+  limit: z.number().int().min(1).max(100).default(10).describe("max hits returned (default 10)"),
+  includeEpisodes: z.boolean().default(true).describe("also search the raw episode archive"),
+  includeSuperseded: z.boolean().default(false).describe("include replaced memories"),
   /**
    * session the search runs in; recorded on the query-log episode so the
    * outcome attribution can tell a repeat of the same query apart from a
    * different session asking it
    */
-  sessionId: z.string().optional(),
+  sessionId: z
+    .string()
+    .optional()
+    .describe("session this search belongs to (for outcome attribution)"),
 })
 export type SearchInput = z.input<typeof SearchInputSchema>
 
@@ -136,20 +164,35 @@ export const FeedbackInputSchema = z.object({
 export type FeedbackInput = z.input<typeof FeedbackInputSchema>
 
 export const CaptureInputSchema = z.object({
-  namespace: z.string().min(1),
-  sessionId: z.string().optional(),
-  kind: EpisodeKindSchema,
-  content: z.string().min(1),
-  metadata: z.record(z.string(), z.unknown()).default({}),
+  namespace: z.string().min(1).describe("scope for the captured event"),
+  sessionId: z.string().optional().describe("session the event belongs to"),
+  kind: EpisodeKindSchema.describe(
+    "event kind: message | tool_event | compaction_snapshot | note | query",
+  ),
+  content: z.string().min(1).describe("raw event text (stored losslessly)"),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .default({})
+    .describe("arbitrary JSON metadata for the event"),
   extract: z.boolean().default(true).describe("run structured extraction into memories"),
 })
 export type CaptureInput = z.input<typeof CaptureInputSchema>
 
 export const ContextInputSchema = z.object({
-  namespaces: z.array(z.string()).min(1).max(32).describe("e.g. ['global', 'project:/repo']"),
-  maxItems: z.number().int().min(1).max(100).default(20),
-  includePinned: z.boolean().default(true),
-  includeRecent: z.boolean().default(true),
+  namespaces: z
+    .array(z.string())
+    .min(1)
+    .max(32)
+    .describe("scopes to include (e.g. ['global', 'project:/repo'])"),
+  maxItems: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(20)
+    .describe("max memories in the bundle (default 20)"),
+  includePinned: z.boolean().default(true).describe("include pinned memories first"),
+  includeRecent: z.boolean().default(true).describe("include recent important decisions/errors"),
 })
 export type ContextInput = z.input<typeof ContextInputSchema>
 
@@ -224,7 +267,10 @@ export const ResolveConflictInputSchema = z.object({
   newId: z.string().describe("the newly saved memory"),
   oldId: z.string().describe("the conflicting existing memory"),
   /** session the resolution happened in - attributes the flow's correction node */
-  sessionId: z.string().optional(),
+  sessionId: z
+    .string()
+    .optional()
+    .describe("session the resolution happened in (flow attribution)"),
   action: z
     .enum(["keep-new", "keep-old", "keep-both"])
     .describe(

@@ -34,6 +34,22 @@ check(
   tools.tools.length === 11 &&
     tools.tools.every((t) => t.name.startsWith("memory_")),
 )
+// registry metadata hygiene (glama score): every tool has an annotated
+// title and every input property carries a human-readable description
+check(
+  "all tools have annotated titles and fully-described inputs",
+  tools.tools.every(
+    (t) =>
+      typeof t.annotations?.title === "string" &&
+      typeof t.annotations?.readOnlyHint === "boolean" &&
+      typeof t.annotations?.destructiveHint === "boolean" &&
+      typeof t.annotations?.idempotentHint === "boolean" &&
+      typeof t.annotations?.openWorldHint === "boolean" &&
+      Object.values(t.inputSchema?.properties ?? {}).every(
+        (p) => typeof p.description === "string",
+      ),
+  ),
+)
 
 // seed via MCP itself
 await call("memory_save", {

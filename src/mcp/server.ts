@@ -32,6 +32,29 @@ function defaultNamespace(type: string): string {
   return projectNamespace(process.cwd())
 }
 
+/** annotations shared by every read-only tool (local store, no world side effects) */
+const READ_ONLY = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const
+
+/** annotations for write tools that never delete data */
+const WRITE_SAFE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: false,
+} as const
+
+/** annotations for operations that can remove data (delete, keep-old) */
+const WRITE_DESTRUCTIVE = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const
+
 /** MCP tool surface. Keep tool names stable: adapters and agents depend on them. */
 export function createMcpServer(geoplana: Geoplana): McpServer {
   const server = new McpServer({
@@ -54,8 +77,15 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "matches the type (global for instructions, this project otherwise).",
       inputSchema: {
         ...SaveMemoryInputSchema.shape,
-        namespace: z.string().min(1).optional(),
+        namespace: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "scope for the memory; omit to auto-pick (global for instructions, this project otherwise)",
+          ),
       },
+      annotations: { title: "Store a memory", ...WRITE_SAFE, idempotentHint: false },
     },
     async (args) =>
       json(
@@ -73,6 +103,7 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Resolve a conflict reported by memory_save. keep-new supersedes the " +
         "old memory, keep-old deletes the new one, keep-both leaves both active.",
       inputSchema: ResolveConflictInputSchema.shape,
+      annotations: { title: "Resolve a memory conflict", ...WRITE_DESTRUCTIVE },
     },
     async (args) => json(geoplana.memories.resolve(args)),
   )
@@ -81,7 +112,8 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     "memory_get",
     {
       description: "Fetch a single memory by id.",
-      inputSchema: { id: z.string() },
+      inputSchema: { id: z.string().describe("id of the memory to fetch") },
+      annotations: { title: "Fetch a memory", ...READ_ONLY },
     },
     async ({ id }) => {
       const memory = geoplana.memories.get(id)
@@ -94,7 +126,11 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     "memory_update",
     {
       description: "Update fields of an existing memory.",
-      inputSchema: { id: z.string(), patch: UpdateMemoryInputSchema },
+      inputSchema: {
+        id: z.string().describe("id of the memory to update"),
+        patch: UpdateMemoryInputSchema,
+      },
+      annotations: { title: "Update a memory", ...WRITE_SAFE, idempotentHint: true },
     },
     async ({ id, patch }) => {
       const memory = geoplana.memories.update(id, patch)
@@ -107,7 +143,8 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     "memory_delete",
     {
       description: "Delete a memory by id.",
-      inputSchema: { id: z.string() },
+      inputSchema: { id: z.string().describe("id of the memory to delete") },
+      annotations: { title: "Delete a memory", ...WRITE_DESTRUCTIVE },
     },
     async ({ id }) => json({ deleted: geoplana.memories.delete(id) }),
   )
@@ -117,15 +154,35 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
     {
       description: "List memories, optionally filtered by namespace/type.",
       inputSchema: {
-        namespaces: z.array(z.string()).max(32).optional(),
+        namespaces: z
+          .array(z.string())
+          .max(32)
+          .optional()
+          .describe("only these namespaces; omit for all"),
         types: z
           .array(z.enum(["fact", "preference", "decision", "context", "instruction", "error"]))
           .max(6)
-          .optional(),
-        includeSuperseded: z.boolean().default(false),
-        limit: z.number().int().min(1).max(200).default(50),
-        offset: z.number().int().min(0).default(0),
+          .optional()
+          .describe("only these memory types; omit for all"),
+        includeSuperseded: z
+          .boolean()
+          .default(false)
+          .describe("also include replaced (superseded) memories"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200)
+          .default(50)
+          .describe("max memories returned (default 50)"),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe("pagination offset for large result sets"),
       },
+      annotations: { title: "List memories", ...READ_ONLY },
     },
     async (args) => json(geoplana.memories.list(args)),
   )
@@ -137,6 +194,7 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Hybrid search over curated memories and the lossless episode archive. " +
         "Returns ranked hits with snippets.",
       inputSchema: SearchInputSchema.shape,
+      annotations: { title: "Search memories", ...READ_ONLY },
     },
     async (args) => {
       // hybrid read path: prefetch the vector in the async handler; a
@@ -154,6 +212,7 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "also credits the search that surfaced the memory. The counters are " +
         "the evidence the memory_stats quality report is computed from.",
       inputSchema: FeedbackInputSchema.shape,
+      annotations: { title: "Rate a memory's usefulness", ...WRITE_SAFE, idempotentHint: true },
     },
     async (args) => json(geoplana.memories.feedback(args)),
   )
@@ -165,6 +224,7 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Capture a raw session event (message/tool_event/compaction_snapshot/note). " +
         "Stored losslessly; structured extraction runs automatically.",
       inputSchema: CaptureInputSchema.shape,
+      annotations: { title: "Capture a session event", ...WRITE_SAFE, idempotentHint: false },
     },
     async (args) => json(geoplana.capture.capture(args)),
   )
@@ -176,6 +236,7 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "Assemble the context bundle for session start: pinned memories, " +
         "last session state, and recent important decisions/errors.",
       inputSchema: ContextInputSchema.shape,
+      annotations: { title: "Build session-start context", ...READ_ONLY },
     },
     async (args) => json(geoplana.context.build(args)),
   )
@@ -189,9 +250,16 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         "counters, noise audit). With perf=true, also returns latency " +
         "percentiles (p50/p95/p99) per hook/search/capture event.",
       inputSchema: {
-        perf: z.boolean().default(false),
-        days: z.number().int().min(1).max(365).default(30),
+        perf: z.boolean().default(false).describe("also return latency percentiles per event"),
+        days: z
+          .number()
+          .int()
+          .min(1)
+          .max(365)
+          .default(30)
+          .describe("evidence window in days (default 30)"),
       },
+      annotations: { title: "Storage and recall quality stats", ...READ_ONLY },
     },
     async ({ perf, days }) => {
       const stats = {
