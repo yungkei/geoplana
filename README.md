@@ -266,7 +266,7 @@ recall@k is the share of queries whose expected memory appears within the top k 
 | geoplana | 100.0 | 77.5 | 82.5 | 92.5 | 88.1 | 96.9 | 98.8 | 100.0 |
 | geoplana (hybrid) | 100.0 | 77.5 | 82.5 | 95.0 | 88.8 | 96.9 | 100.0 | 100.0 |
 
-Version: geoplana 1.2.2.
+Version: geoplana 1.3.0.
 
 ## Development
 
