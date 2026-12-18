@@ -1,0 +1,76 @@
+# npm publish on version tags.
+#
+# Flow: bump package.json + server.json + package-lock.json -> commit ->
+# git tag vX.Y.Z -> push tag -> this workflow runs the full gate and
+# publishes. A tag whose version disagrees with the manifests fails before
+# anything is built.
+#
+# Required repository secret:
+#   NPM_TOKEN  - automation token with publish permission for @yungkei
+#
+# mcp-publisher push is intentionally NOT here: it needs its own registry
+# credentials and runs after the npm version is live. Keep running it
+# manually (or add a follow-up job once its auth is sorted).
+name: publish
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# one publish at a time; never cancel a run mid-publish
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write # create the GitHub Release
+  id-token: write # npm provenance attestation
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package.json and server.json
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          SRV="$(node -p "require('./server.json').version")"
+          if [ "$TAG" != "$PKG" ] || [ "$TAG" != "$SRV" ]; then
+            echo "::error::Version mismatch: tag=v$TAG package.json=$PKG server.json=$SRV"
+            exit 1
+          fi
+          echo "Publishing $PKG from tag $GITHUB_REF_NAME"
+
+      # typecheck + lint + i18n + vitest + build + cli/hook/mcp smoke +
+      # server-json + tarball - the same gate that gates every commit
+      - name: Full gate (check:all)
+        run: npm run check:all
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # idempotent: a re-run after a partial failure must not error
+        # when the release already exists
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
