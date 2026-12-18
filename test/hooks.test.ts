@@ -110,6 +110,10 @@ describe("universal hook handler", () => {
     })
     expect(episodes).toHaveLength(1)
     expect(episodes[0]!.content).toBe(transcript)
+    // no pointer memory row: the episode already holds the full transcript,
+    // and a 148-char "archived in episode X" memory just pollutes search
+    const memories = p.memories.list({ namespaces: ["session:s3"] })
+    expect(memories.some((m) => m.content.includes("Full transcript archived"))).toBe(false)
   })
 
   it("session-end writes a note episode", () => {

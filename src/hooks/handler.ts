@@ -200,7 +200,12 @@ function dispatch(
             ...meta,
             tokens: Math.ceil(transcript.length / 4),
           },
-          extract: true,
+          // episode layer already archives the full transcript losslessly;
+          // a pointer memory ("Full transcript archived in episode X") is
+          // 148 chars of zero information that piles up and dominates
+          // memory search (42 in two weeks). No memory row — retrieval
+          // goes through the episode FTS index instead.
+          extract: false,
         })
       }
       return {

@@ -125,7 +125,8 @@ interface PluginContext {
 interface V2SessionRequestEvent {
   sessionID?: string
   system?: Array<{ type?: string; text?: string }>
-  messages?: Message[]
+  /** v1: { info, parts } | v2: flat { type, text, content } — both occur */
+  messages?: Array<Message | FlatMessage>
 }
 
 interface V2SessionDomain {
@@ -159,39 +160,79 @@ const debug = (...args: unknown[]) => {
   if (debugEnabled()) console.error("[geoplana]", ...args)
 }
 
-function messageText(m: Message): string {
-  return (m.parts ?? [])
-    .filter((p) => p.type === "text" && p.text)
-    .map((p) => p.text!)
+function messageText(m: Message | FlatMessage): string {
+  const v1 = m as Message
+  if (Array.isArray(v1.parts)) {
+    return v1.parts
+      .filter((p) => p.type === "text" && p.text)
+      .map((p) => p.text!)
+      .join("\n")
+  }
+  const flat = m as FlatMessage
+  return [
+    flat.text,
+    ...(flat.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text!),
+  ]
+    .filter(Boolean)
     .join("\n")
 }
 
-function serializeTranscript(messages: Message[]): string {
+/**
+ * Serialize a transcript for the pre-compact archive. Shape-agnostic:
+ * V1 messages are `{ info: { role }, parts }`, V2 messages are flat
+ * `{ type/role, text, content }` — both must survive compaction, or the
+ * rescue archive is just "## unknown" lines (OpenCode v2 bug, 2026-12-18).
+ */
+export function serializeTranscript(messages: Array<Message | FlatMessage>): string {
   return messages
     .map((m) => {
-      const role = m.info?.role ?? "unknown"
-      const text = messageText(m)
-      const tools = (m.parts ?? [])
-        .filter((p) => p.type === "tool")
-        .map((p) => `[tool:${p.tool ?? "?"}] ${JSON.stringify(p.state?.input ?? {})}`)
-        .join("\n")
-      return [`## ${role}`, text, tools].filter(Boolean).join("\n")
+      const v1 = m as Message
+      const flat = m as FlatMessage
+      const hasParts = Array.isArray(v1.parts)
+      const role = v1.info?.role ?? flat.role ?? flat.type ?? "unknown"
+      const text = hasParts
+        ? messageText(v1)
+        : [
+            flat.text,
+            ...(flat.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text!),
+          ]
+            .filter(Boolean)
+            .join("\n")
+      const toolLines = hasParts
+        ? (v1.parts ?? [])
+            .filter((p) => p.type === "tool")
+            .map((p) => `[tool:${p.tool ?? "?"}] ${JSON.stringify(p.state?.input ?? {})}`)
+        : (flat.content ?? [])
+            .filter((c) => c.type === "tool")
+            .map((c) => `[tool:${c.name ?? "?"}] ${JSON.stringify(c.state?.input ?? {})}`)
+      return [`## ${role}`, text, toolLines.join("\n")].filter(Boolean).join("\n")
     })
     .join("\n\n")
 }
 
-function lastUserMessage(messages: Message[]): Message | undefined {
+function lastUserMessage(
+  messages: Array<Message | FlatMessage>,
+): Message | FlatMessage | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.info?.role === "user") return messages[i]
+    const m = messages[i]!
+    const role = (m as Message).info?.role ?? (m as FlatMessage).role ?? (m as FlatMessage).type
+    if (role === "user") return m
   }
   return undefined
 }
 
-function inject(output: { messages: Message[] }, text: string): void {
+function inject(output: { messages: Array<Message | FlatMessage> }, text: string): void {
   const target = lastUserMessage(output.messages)
   if (!target) return
-  target.parts = target.parts ?? []
-  target.parts.unshift({ type: "text", text })
+  const v1 = target as Message
+  if (v1.info !== undefined || v1.parts !== undefined) {
+    v1.parts = v1.parts ?? []
+    v1.parts.unshift({ type: "text", text })
+    return
+  }
+  const flat = target as FlatMessage
+  flat.content = flat.content ?? []
+  flat.content.unshift({ type: "text", text })
 }
 
 function extractFiles(input: Record<string, unknown>): string[] | undefined {
@@ -236,7 +277,7 @@ function createSessionState() {
 
   async function sessionStartInject(
     sessionId: string,
-    output: { messages: Message[] },
+    output: { messages: Array<Message | FlatMessage> },
     projectDir?: string,
   ): Promise<void> {
     if (injected.has(sessionId)) return
@@ -247,7 +288,7 @@ function createSessionState() {
 
   async function recallInject(
     sessionId: string,
-    output: { messages: Message[] },
+    output: { messages: Array<Message | FlatMessage> },
     projectDir?: string,
   ): Promise<void> {
     if (!perTurnRecallEnabled(process.env)) return
