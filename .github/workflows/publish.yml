@@ -31,9 +31,9 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -41,6 +41,17 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # fail before the gate with a named error: an empty secret otherwise
+      # surfaces as an opaque npm 401 at the publish step
+      - name: Check NPM_TOKEN is configured
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN repository secret is missing or empty - add it under Settings > Secrets and variables > Actions"
+            exit 1
+          fi
 
       - name: Verify tag matches package.json and server.json
         run: |
