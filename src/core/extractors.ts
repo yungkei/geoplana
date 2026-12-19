@@ -66,27 +66,54 @@ const ERROR_PATTERN = /(?<err>(?:error|failed|exception|错误|失败|报错)[^\
  * through memory_search (includeEpisodes) and keeps the full record.
  */
 
+/**
+ * Replacement language carries the user's authority to retire the old value.
+ * A merely similar statement does not: generic conflicts still require an
+ * explicit resolution instead of being silently overwritten.
+ */
+const EXPLICIT_CORRECTION =
+  /作废|不再?用|改用|换成|改为|改成|替代|\binstead\b|\bno longer\b|\breplace[ds]?\b|\bswitch(?:ed)? to\b/i
+
 /** message: decision statements expressed in natural language. */
 export const decisionExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
   if (!isUserVoice(episode)) return []
   const out: SaveMemoryInput[] = []
+  const correction =
+    episode.metadata.correction === "explicit-user" || EXPLICIT_CORRECTION.test(episode.content)
+  const contextTopic =
+    typeof episode.metadata.contextTopic === "string" ? episode.metadata.contextTopic.trim() : ""
+  const supersedes =
+    typeof episode.metadata.supersedes === "string" ? episode.metadata.supersedes : undefined
   DECISION_PATTERN.lastIndex = 0
   let match = DECISION_PATTERN.exec(episode.content)
   while (match !== null) {
     const what = match.groups?.what?.trim()
     if (what && what.length >= 4) {
+      // An anaphoric correction ("change that plan to X") borrows the topic
+      // and target from one previous user decision. Only the first extracted
+      // candidate may carry that link, even if the message matches twice.
+      const useContext = out.length === 0 && contextTopic.length > 0
+      const statement = cleanStatement(match[0].trim())
+      const content = `${useContext ? contextTopic : ""}${statement}`
       out.push({
         namespace: episode.namespace,
         type: "decision",
         // markdown emphasis and code markers are stripped: the statement is
         // stored as plain prose, so it reads the same in every surface
-        content: cleanStatement(match[0].trim()),
-        summary: what.slice(0, 80),
+        content,
+        summary: (useContext ? content : what).slice(0, 80),
         tags: ["auto:decision"],
         importance: 0.7,
         sourceEpisodeId: episode.id,
-        metadata: { sessionId: episode.sessionId },
+        ...(useContext && supersedes ? { supersedes } : {}),
+        metadata: {
+          sessionId: episode.sessionId,
+          ...(correction ? { correction: "explicit-user" } : {}),
+          ...(useContext && typeof episode.metadata.contextFromMemoryId === "string"
+            ? { contextFromMemoryId: episode.metadata.contextFromMemoryId }
+            : {}),
+        },
       })
     }
     match = DECISION_PATTERN.exec(episode.content)

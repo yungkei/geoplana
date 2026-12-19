@@ -248,11 +248,18 @@ export interface CaptureResult {
   episode: Episode
   deduplicated: boolean
   extracted: Memory[]
+  /** unresolved same-slot conflicts, grouped by the newly saved memory */
+  conflicts: CaptureConflict[]
 }
 
 // ---------------------------------------------------------------------------
 // Conflict detection & resolution
 // ---------------------------------------------------------------------------
+
+export interface CaptureConflict {
+  memoryId: string
+  candidates: ConflictCandidate[]
+}
 
 export interface ConflictCandidate {
   id: string

@@ -142,6 +142,20 @@ export class MemoryService {
     // A rising rate means extraction is too fragmented (or the namespace is
     // too noisy) - the quality signal for the memory layer.
     this.storage.recordMetric("save:conflicts", conflicts.length)
+    if (
+      parsed.metadata.correction === "explicit-user" &&
+      !parsed.supersedes &&
+      conflicts.length > 0
+    ) {
+      // The user explicitly retired the old value ("作废", "switch to X").
+      // Resolve only the same-slot conflicts detected above; a merely similar
+      // statement without replacement language still returns its conflicts.
+      for (const conflict of conflicts) {
+        this.storage.supersede(conflict.id, memory.id)
+        this.storage.recordMetric("save:supersedes", 1)
+      }
+      return { memory, merged: false, conflicts: [] }
+    }
     return { memory, merged: false, conflicts }
   }
 

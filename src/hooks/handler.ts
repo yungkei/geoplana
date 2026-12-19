@@ -1,7 +1,8 @@
-import { isStructuralApproval } from "../core/extractors.js"
+import { episodeRole, isStructuralApproval } from "../core/extractors.js"
 import type { Geoplana } from "../core/geoplana.js"
 import { classifyIntent } from "../core/intent.js"
 import { normalizeProjectDir } from "../core/scope.js"
+import type { CaptureConflict } from "../types.js"
 import {
   COMPACTION_TEMPLATE,
   type HookEvent,
@@ -27,6 +28,25 @@ export function handleEvent(
   } finally {
     p.storage.recordMetric(`hook:${event}`, Date.now() - start)
   }
+}
+
+/**
+ * Find an assistant proposal captured by an earlier hook call. The scan is
+ * bounded and stops at an intervening user turn, exactly like the in-payload
+ * pairing below: an old proposal must not attach itself to a new discussion.
+ */
+function previousAssistantProposal(p: Geoplana, sessionId?: string): string | undefined {
+  if (!sessionId) return undefined
+  const recent = p.storage.listEpisodes({ sessionId, kind: "message", limit: 4 })
+  for (const episode of recent) {
+    const role = episodeRole(episode)
+    if (role === "user") break
+    if (role === "assistant" || role === "model") {
+      const text = episode.content.replace(/^(?:assistant|model):\s*/i, "").trim()
+      if (text) return text.slice(0, 300)
+    }
+  }
+  return undefined
 }
 
 function dispatch(
@@ -113,6 +133,7 @@ function dispatch(
 
     case "turn-end": {
       let captured = 0
+      const conflicts: CaptureConflict[] = []
       const messages = payload.messages ?? []
       // approval-flow pairing: a terse user confirmation ("好", "可以",
       // "就这么办") carries no trigger words for the pattern extractors,
@@ -148,8 +169,11 @@ function dispatch(
             }
             if (prev.role === "user") break // another user turn in between: no clear pairing
           }
+          if (!approvedProposal) {
+            approvedProposal = previousAssistantProposal(p, payload.sessionId)
+          }
         }
-        p.capture.capture({
+        const result = p.capture.capture({
           namespace: sessionNs,
           sessionId: payload.sessionId,
           kind: "message",
@@ -163,10 +187,11 @@ function dispatch(
           },
           extract: true,
         })
+        if (result) conflicts.push(...result.conflicts)
         captured++
       }
       for (const t of payload.toolEvents ?? []) {
-        p.capture.capture({
+        const result = p.capture.capture({
           namespace: sessionNs,
           sessionId: payload.sessionId,
           kind: "tool_event",
@@ -183,9 +208,10 @@ function dispatch(
           },
           extract: true,
         })
+        if (result) conflicts.push(...result.conflicts)
         captured++
       }
-      return { json: { captured } }
+      return { json: { captured, ...(conflicts.length > 0 ? { conflicts } : {}) } }
     }
 
     case "pre-compact": {

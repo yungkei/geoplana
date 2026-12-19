@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid"
 import type { Storage } from "../storage/storage.js"
 import {
+  type CaptureConflict,
   type CaptureInput,
   CaptureInputSchema,
   type CaptureResult,
@@ -14,6 +15,10 @@ import { suspendedExtractors } from "./params.js"
 import { projectDirOf, projectNamespace, scopeForType } from "./scope.js"
 import { statementIssue } from "./statement.js"
 import { contentHash, stripPrivate } from "./text.js"
+
+/** "change that/this plan to X", with a bounded gap before the replacement verb */
+const ANAPHORIC_CORRECTION =
+  /(?:把)?(?:那个|这个|上述|前面|之前)(?:方案|决定|选择|工具|做法).{0,40}(?:改为|改成|改用|换成)/
 
 export class CaptureService {
   constructor(
@@ -56,13 +61,13 @@ export class CaptureService {
         compressed: false,
         digest: null,
       }
-      return { episode: empty, deduplicated: false, extracted: [] }
+      return { episode: empty, deduplicated: false, extracted: [], conflicts: [] }
     }
 
     const hash = contentHash(clean)
     const existing = this.storage.findEpisodeByHash(hash)
     if (existing) {
-      return { episode: existing, deduplicated: true, extracted: [] }
+      return { episode: existing, deduplicated: true, extracted: [], conflicts: [] }
     }
 
     const episode: Episode = {
@@ -80,12 +85,15 @@ export class CaptureService {
     this.storage.insertEpisode(episode)
 
     const extracted: Memory[] = []
+    const conflicts: CaptureConflict[] = []
     if (parsed.extract && clean.length <= this.maxExtractChars) {
       // Q&A pair detection (docs/REVIEW-EVALUATION / user decision
       // 2026-12-15): an assistant answer following a user question in the
       // same session is durable knowledge. Attach the pair as metadata so
       // qaDerivedExtractor can mine it - the raw episodes stay unchanged.
-      const episodeForExtraction = this.attachQaPair(episode)
+      // Anaphoric corrections get the same treatment: context is metadata
+      // for extraction only and never rewrites the archived episode.
+      const episodeForExtraction = this.attachDecisionContext(this.attachQaPair(episode))
       // feedback-driven suspension (docs/SELF-TUNING.md §11b): an extractor
       // whose memories kept drawing useless feedback is skipped for new
       // captures. The episode archive is unaffected - only extraction is
@@ -102,12 +110,16 @@ export class CaptureService {
         // memories that later prove useful
         this.storage.recordMetric(`extract:${extractor.name}`, candidates.length)
         for (const candidate of candidates) {
-          extracted.push(this.memories.save(this.route(candidate, episode)).memory)
+          const saved = this.memories.save(this.route(candidate, episode))
+          extracted.push(saved.memory)
+          if (saved.conflicts.length > 0) {
+            conflicts.push({ memoryId: saved.memory.id, candidates: saved.conflicts })
+          }
         }
       }
     }
 
-    return { episode, deduplicated: false, extracted }
+    return { episode, deduplicated: false, extracted, conflicts }
   }
 
   /**
@@ -207,5 +219,67 @@ export class CaptureService {
         qaPair: { question, answer: episode.content },
       },
     }
+  }
+
+  /**
+   * Resolve an anaphoric correction against the latest user-stated decision
+   * in the same session. The lookup is deliberately narrow: only decisions
+   * produced by the user decision extractor qualify, so an AI-derived idea or
+   * an unrelated hand-saved row cannot become the silent replacement target.
+   */
+  private attachDecisionContext(episode: Episode): Episode {
+    if (episode.kind !== "message" || episodeRole(episode) !== "user") return episode
+    if (!episode.sessionId || !ANAPHORIC_CORRECTION.test(episode.content)) return episode
+    const previous = this.previousUserDecision(episode)
+    if (!previous) return episode
+    const topic = this.decisionTopic(previous)
+    if (!topic) return episode
+    return {
+      ...episode,
+      metadata: {
+        ...episode.metadata,
+        contextTopic: topic,
+        contextFromMemoryId: previous.id,
+        supersedes: previous.id,
+        correction: "explicit-user",
+      },
+    }
+  }
+
+  private previousUserDecision(episode: Episode): Memory | null {
+    const namespaces = [episode.namespace]
+    const projectDir = projectDirOf(episode.metadata)
+    if (projectDir) {
+      const project = projectNamespace(projectDir)
+      if (!namespaces.includes(project)) namespaces.push(project)
+    }
+    // Bounded like the Q&A history lookup; source checks below decide which
+    // candidate actually carries user authority in this conversation.
+    const candidates = this.storage.listMemories({ namespaces, types: ["decision"], limit: 8 })
+    for (const memory of candidates) {
+      if (!memory.tags.includes("auto:decision") || !memory.sourceEpisodeId) continue
+      const source = this.storage.getEpisode(memory.sourceEpisodeId)
+      if (
+        source?.sessionId === episode.sessionId &&
+        episodeRole(source) === "user" &&
+        source.id !== episode.id
+      ) {
+        return memory
+      }
+    }
+    return null
+  }
+
+  /** Extract "缓存层" from "缓存层使用 Valkey 作为默认方案" (and English peers). */
+  private decisionTopic(memory: Memory): string | null {
+    const text = (memory.summary ?? memory.content)
+      .trim()
+      .replace(/^user:\s*/i, "")
+      .replace(/^(?:我们|咱们)?(?:决定|确定|采用|选择)\s*/, "")
+    const match =
+      /^(?<topic>[^，。；;\n]{2,40}?)(?:使用|采用|选用|改为|改用|换成|是|为|\bis\b|\buse[sd]?\b)/i.exec(
+        text,
+      )
+    return match?.groups?.topic?.trim() || null
   }
 }
