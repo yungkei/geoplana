@@ -4,6 +4,7 @@ import { resolve as resolvePath } from "node:path"
 import { type ArgsDef, type CommandDef, defineCommand, renderUsage, runMain } from "citty"
 import { buildFingerprint } from "../build-info.js"
 import { loadConfig } from "../config.js"
+import { scanMemories } from "../core/doctor-scan.js"
 import { Geoplana } from "../core/geoplana.js"
 import { createStorage } from "../storage/index.js"
 import { MIGRATIONS } from "../storage/migrations.js"
@@ -462,10 +463,17 @@ const doctor = defineCommand({
     name: "doctor",
     description: "Check schema compatibility and database integrity",
   },
-  run: async () =>
+  args: {
+    scan: {
+      type: "boolean",
+      default: false,
+      description: "also scan stored memories for stale, noisy or unprovenanced content",
+    },
+  },
+  run: async ({ args }) =>
     withGeoplana((p) => {
       const version = p.storage.schemaVersion()
-      print({
+      const base = {
         appVersion: APP_VERSION,
         build: buildFingerprint(),
         schemaVersion: version,
@@ -473,7 +481,10 @@ const doctor = defineCommand({
         upToDate: version === MIGRATIONS.length,
         integrity: p.storage.integrityCheck(),
         migrations: p.storage.migrationHistory(),
-      })
+      }
+      // --scan re-runs the current quality rules over existing rows and
+      // reports; it never writes (the report is for a human to act on)
+      print(args.scan ? { ...base, scan: scanMemories(p.storage) } : base)
     }),
 })
 

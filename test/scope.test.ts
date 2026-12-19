@@ -6,7 +6,12 @@ import {
   recallNamespaces,
   scopeForType,
 } from "../src/core/scope.js"
-import { cleanStatement, isDurableStatement, statementIssue } from "../src/core/statement.js"
+import {
+  cleanStatement,
+  isDurableStatement,
+  isErrorFragment,
+  statementIssue,
+} from "../src/core/statement.js"
 
 describe("project directory normalization", () => {
   it("uses forward slashes regardless of the reported separator", () => {
@@ -109,5 +114,33 @@ describe("statement quality gate", () => {
   it("strips markdown emphasis and code markers", () => {
     expect(cleanStatement("**always use strict mode**")).toBe("always use strict mode")
     expect(cleanStatement("use `npm ci` for installs")).toBe("use npm ci for installs")
+  })
+})
+
+describe("error fragment gate", () => {
+  it("accepts real failure reports in both languages", () => {
+    expect(isErrorFragment("build failed with exit code 1")).toBe(true)
+    expect(isErrorFragment('failed to load plugin target="...plugins\\planaria.js"')).toBe(true)
+    expect(isErrorFragment("构建失败，端口 8080 已被占用")).toBe(true)
+    expect(isErrorFragment('错误的 "planaira" 及遗留 "planaria" 扫描')).toBe(true)
+  })
+
+  it("rejects code that merely mentions an error", () => {
+    // type declaration, SQL fragment, LIKE pattern - each contains a
+    // lowercase word, which is what the old signal accepted
+    expect(isErrorFragment("Error?: string,")).toBe(false)
+    expect(isErrorFragment("Error|expected%")).toBe(false)
+    expect(isErrorFragment("errors recalled across sessions%")).toBe(false)
+    expect(isErrorFragment("Select-Object -First 30")).toBe(false)
+    expect(isErrorFragment("ErrorAction SilentlyContinue")).toBe(false)
+  })
+
+  it("rejects a continuation fragment cut out of a list", () => {
+    expect(isErrorFragment("errors) - the episode archive is the right home")).toBe(false)
+  })
+
+  it("still rejects multi-line and clause-overrun excerpts", () => {
+    expect(isErrorFragment("error in line 1\nerror in line 2")).toBe(false)
+    expect(isErrorFragment("失败 —— shim 解析不了 .cmd 文件")).toBe(false)
   })
 })

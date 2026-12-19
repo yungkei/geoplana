@@ -37,6 +37,10 @@ const STATIC_COUNTER_EVENTS = [
   "promote:shared",
   /** promotion gate: a fragment stayed in the session scope */
   "promote:blocked",
+  /** promotion gate: the source episode recorded no user voice (no/unknown role) */
+  "promote:blocked:role",
+  /** a memory past its metadata.validUntil deadline was skipped at recall */
+  "recall:expired",
   /** an exact-duplicate save was merged into the existing memory */
   "save:merged",
   /** a save replaced an older memory (churn) */

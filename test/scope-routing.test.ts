@@ -97,6 +97,52 @@ describe("scope routing", () => {
   })
 })
 
+describe("role gate on shared promotion", () => {
+  const DECISION = "我们决定使用 Valkey 而不是 Memcached，因为本地部署更简单"
+
+  it("keeps a decision from an episode with no role information in the session scope", () => {
+    const p = makeGeoplana()
+    const result = p.capture.capture({
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: DECISION,
+      metadata: { projectDir: PROJECT },
+    })!
+    const decision = result.extracted.find((m) => m.type === "decision")!
+    // extracted (the content prefix fallback keeps extraction alive) but
+    // not promoted: no role means no provenance for a shared scope
+    expect(decision.namespace).toBe("session:s1")
+    expect(p.storage.metricsSince(0, "promote:blocked:role").length).toBeGreaterThan(0)
+  })
+
+  it("keeps a decision from an unknown-role episode in the session scope", () => {
+    const p = makeGeoplana()
+    const result = p.capture.capture({
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: `unknown: ${DECISION}`,
+      metadata: { projectDir: PROJECT, role: "unknown" },
+    })!
+    const decision = result.extracted.find((m) => m.type === "decision")!
+    expect(decision.namespace).toBe("session:s1")
+  })
+
+  it("still promotes a decision the user actually stated", () => {
+    const p = makeGeoplana()
+    const result = p.capture.capture({
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: DECISION,
+      metadata: { projectDir: PROJECT, role: "user" },
+    })!
+    const decision = result.extracted.find((m) => m.type === "decision")!
+    expect(decision.namespace).toBe("project:D:/workspace/repo")
+  })
+})
+
 describe("error extraction", () => {
   it("drops code excerpts that merely mention an error", () => {
     const p = makeGeoplana()

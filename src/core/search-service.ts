@@ -3,6 +3,7 @@ import { splitQueryTerms, tokenizeQuery } from "../storage/query-terms.js"
 import type { SearchRow, Storage } from "../storage/storage.js"
 import { type SearchHit, type SearchInput, SearchInputSchema } from "../types.js"
 import { corroboratedSources, type ExpandedQuery, expandQuery } from "./expansion.js"
+import { isExpired } from "./expiry.js"
 import { defaultParams, type Params, resolveParams } from "./params.js"
 import { namespaceKind } from "./scope.js"
 import { detectCooccurringConflicts } from "./similarity.js"
@@ -252,6 +253,12 @@ export class SearchService {
     fusedRows.forEach((row, index) => {
       const memory = this.storage.getMemory(row.id)
       if (!memory) return
+      // time-point expiry: a memory past its validUntil deadline is not an
+      // answer anymore (expiry.ts) - skipped here and in the context ring
+      if (isExpired(memory)) {
+        this.storage.recordMetric("recall:expired", 1)
+        return
+      }
       // reciprocal-rank base score, adjusted by importance, recency, and
       // how many query tokens the content actually covers
       const base = 1 / (effective.memoryBaseDivisor + index + 1)
@@ -452,6 +459,9 @@ export class SearchService {
         // superseded rows stay out of the ring unless the caller asked
         // for them, mirroring the direct pool's rule
         if (neighbor.supersededBy && !parsed.includeSuperseded) continue
+        // expired time-point memories stay out of the ring too - the ring
+        // must not smuggle back what the direct pool just skipped
+        if (isExpired(neighbor)) continue
         // the tag filter binds ring entries too: a reserved ctx slot must
         // not smuggle in a neighbour the caller explicitly filtered out
         if (parsed.tags && !parsed.tags.some((t) => neighbor.tags.includes(t))) continue

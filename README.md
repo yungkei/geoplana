@@ -149,6 +149,7 @@ geoplana gc [--dry-run]   # retention GC: compress / export / evict
 geoplana autotune         # self-tuning optimizer: dry-run report by default, --no-dry-run applies (alias: optimizer)
 geoplana autotune --reset # restore all params to defaults (auditable, never a delete)
 geoplana doctor           # schema version & integrity check
+geoplana doctor --scan    # plus: report stored memories that stale/noisy rules would flag today
 geoplana mcp              # run the MCP server over stdio
 geoplana hook <event>     # universal hook handler (called by agent hooks)
 ```

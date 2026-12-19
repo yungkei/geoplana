@@ -85,6 +85,33 @@ describe("scope migration", () => {
     expect(report.skipped[0]!.reason).toBe("no-project-attribution")
   })
 
+  it("does not promote a memory whose source episode recorded no role", () => {
+    const p = makeGeoplana()
+    // captured before roles existed: no metadata.role and no content prefix
+    p.storage.insertEpisode({
+      id: "ep1",
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: "我们决定使用 Valkey 而不是 Memcached，因为本地部署更简单",
+      metadata: { projectDir: PROJECT },
+      contentHash: "h1",
+      createdAt: Date.now(),
+      compressed: false,
+      digest: null,
+    })
+    p.memories.save({
+      namespace: "session:s1",
+      type: "decision",
+      content: "我们决定使用 Valkey 而不是 Memcached，因为本地部署更简单",
+      sourceEpisodeId: "ep1",
+    })
+    const report = p.migrate.run()
+    expect(report.promoted).toHaveLength(0)
+    expect(report.skipped[0]!.reason).toBe("no-role")
+    expect(p.memories.list({ namespaces: ["session:s1"] })).toHaveLength(1)
+  })
+
   it("normalizes a project namespace with backslashes", () => {
     const p = makeGeoplana()
     p.memories.save({

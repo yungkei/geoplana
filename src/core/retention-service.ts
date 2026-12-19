@@ -137,6 +137,8 @@ export interface QualityReport {
     promoteShared: number
     /** promotion gate: fragments kept in the session scope */
     promoteBlocked: number
+    /** promotion gate: candidates kept in the session scope because their source episode recorded no user voice */
+    promoteBlockedRole: number
   }
   /**
    * The memory value audit: d3 = durable and shared (steers a future
@@ -385,6 +387,7 @@ export class RetentionService {
         suspended: [...suspendedExtractors(this.storage)],
         promoteShared: counts.get("promote:shared") ?? 0,
         promoteBlocked: counts.get("promote:blocked") ?? 0,
+        promoteBlockedRole: counts.get("promote:blocked:role") ?? 0,
       },
       valueAudit,
     }

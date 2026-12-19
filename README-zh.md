@@ -149,6 +149,7 @@ geoplana gc [--dry-run]   # 留存清理：压缩/导出/淘汰
 geoplana autotune         # 自迭代优化器：默认只出 dry-run 报告，--no-dry-run 才应用（别名: optimizer）
 geoplana autotune --reset # 所有参数恢复默认（可审计，不删任何数据）
 geoplana doctor           # schema 版本与完整性检查
+geoplana doctor --scan    # 另附：按现行规则回扫存量记忆，报告过期/噪声项
 geoplana mcp              # 以 stdio 启动 MCP server
 geoplana hook <event>     # 通用 hook 处理器（agent 钩子调用）
 ```

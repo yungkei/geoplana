@@ -1,5 +1,6 @@
 import type { Storage } from "../storage/storage.js"
 import { type ContextBundle, type ContextInput, ContextInputSchema, type Memory } from "../types.js"
+import { isExpired } from "./expiry.js"
 import { detectCooccurringConflicts } from "./similarity.js"
 
 const TYPE_LABELS: Record<string, string> = {
@@ -25,6 +26,10 @@ export class ContextService {
 
     const push = (m: Memory) => {
       if (seen.has(m.id) || picked.length >= parsed.maxItems) return
+      // an expired time-point memory is not context anymore (expiry.ts);
+      // validUntil wins even over a pin - it is the more specific,
+      // time-bound instruction of the two
+      if (isExpired(m)) return
       seen.add(m.id)
       picked.push(m)
       this.storage.touchMemory(m.id)

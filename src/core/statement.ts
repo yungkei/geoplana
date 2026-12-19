@@ -36,8 +36,16 @@ const TRUNCATED_END =
  */
 const CLAUSE_OVERRUN = /——| -- |）\+|\)\+/u
 const WORD_CHAR = /[\p{L}\p{N}]/gu
-/** Prose signal: a lowercase word or a CJK phrase. */
-const PROSE_SIGNAL = /(?:^|\s)[a-z]|\p{Script=Han}/u
+/**
+ * Prose signal for error fragments: a run of two lowercase English words
+ * ("failed with") or a CJK phrase long enough to be a clause. A single
+ * lowercase word after a space is what every code line has, so it proved
+ * too weak to distinguish a report from an excerpt.
+ */
+const PROSE_RUN = /\b[a-z]{2,}\s+[a-z]{2,}\b/
+const CJK_RUN = /\p{Script=Han}{3,}/u
+/** Code punctuation: pipes, type operators, shell vars, SQL wildcards. */
+const CODE_PUNCT = /[|{};<>$%]|\?:|=>|::/u
 
 /** Strip markdown emphasis and code markers, collapse whitespace. */
 export function cleanStatement(text: string): string {
@@ -74,14 +82,31 @@ export function isDurableStatement(raw: string): boolean {
   return statementIssue(raw) === null
 }
 
+/** Does the text close more parens than it opens (a cut continuation)? */
+function unbalancedParens(text: string): boolean {
+  let depth = 0
+  for (const ch of text) {
+    if (ch === "(") depth++
+    else if (ch === ")") {
+      depth--
+      if (depth < 0) return true
+    }
+  }
+  return false
+}
+
 /**
  * Lighter gate for error fragments: a real failure report rather than a code
  * excerpt. Error text may legitimately be short, so the length requirement
  * is lower than for durable statements.
  *
- * A report reads like prose: it either contains a lowercase word or a CJK
- * phrase. A bare identifier ("ErrorAction SilentlyContinue", "Exception.
- * Message)") is code that happens to contain the word "error".
+ * A report reads like prose: it contains a run of two lowercase English
+ * words or a CJK phrase of three or more characters. The older signal (any
+ * lowercase word after a space) was too weak - every code line has one
+ * ("Error?: string,", "Select-Object -First 30") - and let the measured
+ * false positives through: SQL fragments ("Error|expected%"),
+ * identifier sequences ("ErrorAction SilentlyContinue") and paren-cut
+ * continuations ("errors) - the episode archive ...").
  */
 export function isErrorFragment(raw: string): boolean {
   const text = cleanStatement(raw)
@@ -91,6 +116,11 @@ export function isErrorFragment(raw: string): boolean {
   if (text.includes("\\n") || text.includes("\\r")) return false
   if (CLAUSE_OVERRUN.test(text)) return false
   if (SYMBOL_END.test(text)) return false
-  if (!PROSE_SIGNAL.test(text)) return false
+  // code punctuation: pipes, type operators, shell variables, SQL LIKE
+  // wildcards - a line carrying these reads as code, not as a report
+  if (CODE_PUNCT.test(text)) return false
+  // a continuation fragment that closes more parens than it opens
+  if (unbalancedParens(text)) return false
+  if (!PROSE_RUN.test(text) && !CJK_RUN.test(text)) return false
   return true
 }

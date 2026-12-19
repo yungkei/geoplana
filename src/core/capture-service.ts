@@ -120,8 +120,10 @@ export class CaptureService {
    * snapshots); decisions and preferences move to the project scope, which
    * every session of that repository reads.
    *
-   * A statement only leaves session scope when it is complete: a fragment
-   * promoted into a shared scope would be read by every future session.
+   * A statement only leaves session scope when it is complete AND its
+   * source episode recorded the user's voice: a fragment promoted into a
+   * shared scope would be read by every future session, and an episode
+   * with no role cannot prove the rule came from the user.
    */
   private route(candidate: SaveMemoryInput, episode: Episode): SaveMemoryInput {
     // ai_derived and qa_derived memories never auto-promote: they start in
@@ -131,6 +133,18 @@ export class CaptureService {
     if (provenance === "ai_derived" || provenance === "qa_derived") return candidate
     const scope = scopeForType(candidate.type)
     if (scope === "session") return candidate
+    // role gate: only an episode that explicitly recorded the user's voice
+    // may seed a shared scope. An episode captured before roles existed
+    // carries no provenance, and "unknown" means the adapter could not say
+    // who spoke - both stay session-scoped instead of being silently
+    // treated as the user's rule (measured: 45 of 61 noise memories on a
+    // real store had no role at all, and harness instructions rode in
+    // through the same hole).
+    const role = episodeRole(episode)
+    if (role !== "user") {
+      this.storage.recordMetric("promote:blocked:role", 1)
+      return candidate
+    }
     const projectDir = projectDirOf(episode.metadata)
     // without project context there is nowhere project-scoped to put it
     if (scope === "project" && !projectDir) return candidate
