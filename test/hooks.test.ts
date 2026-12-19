@@ -125,6 +125,78 @@ describe("universal hook handler", () => {
   })
 })
 
+describe("decision deposit (conversation -> shared scope)", () => {
+  it("settles user-stated decisions and serves them to a later session", () => {
+    const p = makeGeoplana()
+    // session 1: the user states two hard rules mid-conversation
+    handleEvent(p, "turn-end", {
+      sessionId: "s1",
+      projectDir: "/repo",
+      messages: [
+        { role: "user", text: "我们决定缓存层用 Valkey 而不是 Memcached，这是硬性规定" },
+        { role: "assistant", text: "好的，我会按这个方案实施。" },
+        { role: "user", text: "构建工具必须使用 tsup，禁止使用 webpack，以后都要这样" },
+      ],
+    })
+    const shared = p.memories
+      .list({ namespaces: ["project:/repo"] })
+      .filter((m) => m.type === "decision" || m.type === "preference")
+    expect(shared.some((m) => m.content.includes("Valkey"))).toBe(true)
+    expect(shared.some((m) => m.content.includes("tsup"))).toBe(true)
+    // the role gate passed both (explicit user role) and nothing was blocked
+    expect(p.storage.metricsSince(0, "promote:shared").length).toBeGreaterThanOrEqual(2)
+    expect(p.storage.metricsSince(0, "promote:blocked:role").length).toBe(0)
+
+    // session 2 of the same project reads them back without being asked to
+    const bundle = handleEvent(p, "session-start", { sessionId: "s2", projectDir: "/repo" })
+    expect(bundle.text).toContain("Valkey")
+
+    const recall = handleEvent(p, "recall", {
+      sessionId: "s2",
+      projectDir: "/repo",
+      userText: "缓存层的硬性规定是什么？",
+    })
+    expect(recall.text).toContain("Valkey")
+    // the recalled id can be fed back: the deposit loop closes
+    const hit = shared.find((m) => m.content.includes("Valkey"))!
+    expect(recall.text).toContain(`(id: ${hit.id})`)
+  })
+
+  it("settles an approval-flow decision from a terse confirmation", () => {
+    const p = makeGeoplana()
+    // no trigger words in the user's reply - the structural pairing carries it
+    handleEvent(p, "turn-end", {
+      sessionId: "s1",
+      projectDir: "/repo",
+      messages: [
+        { role: "assistant", text: "发布流程改为 tag 触发 GitHub Actions 自动 npm publish" },
+        { role: "user", text: "好" },
+      ],
+    })
+    const shared = p.memories.list({ namespaces: ["project:/repo"] })
+    expect(shared.some((m) => m.content.includes("tag 触发 GitHub Actions"))).toBe(true)
+  })
+
+  it("keeps decisions from role-less episodes in the session scope (no silent promotion)", () => {
+    const p = makeGeoplana()
+    // an adapter that reports no role at all: extraction still runs, but
+    // the decision cannot seed a shared scope without provenance
+    p.capture.capture({
+      namespace: "session:s1",
+      sessionId: "s1",
+      kind: "message",
+      content: "我们决定缓存层用 Valkey 而不是 Memcached，这是硬性规定",
+      metadata: { projectDir: "/repo" },
+    })
+    const stranded = p.memories
+      .list({ namespaces: ["session:s1"] })
+      .filter((m) => m.type === "decision")
+    expect(stranded.length).toBeGreaterThan(0)
+    expect(p.memories.list({ namespaces: ["project:/repo"] })).toHaveLength(0)
+    expect(p.storage.metricsSince(0, "promote:blocked:role").length).toBeGreaterThan(0)
+  })
+})
+
 describe("claude code payload normalization", () => {
   it("maps claude field names", () => {
     const payload = normalizeClaudePayload("turn-end", {
