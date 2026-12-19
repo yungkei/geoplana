@@ -30,6 +30,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # NPM_TOKEN lives in the "npm" environment's secrets; the job must
+    # declare the environment or ${{ secrets.NPM_TOKEN }} reads empty
+    environment: npm
     steps:
       - uses: actions/checkout@v5
 
