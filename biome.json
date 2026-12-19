@@ -39,5 +39,13 @@
       "quoteStyle": "double",
       "semicolons": "asNeeded"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["**/.github/workflows/*.yml", "**/.github/workflows/*.yaml"],
+      "formatter": {
+        "enabled": false
+      }
+    }
+  ]
 }

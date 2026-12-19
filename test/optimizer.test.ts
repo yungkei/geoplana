@@ -146,7 +146,9 @@ describe("params-as-data", () => {
     // the optimize run replayed hundreds of candidate searches; the access
     // counts must be identical to before - replays are not user reads
     expect(after).toEqual(before)
-  })
+    // one full optimize run can exceed the default 5s when the suite runs
+    // in parallel; use the same explicit budget as the two-run case below.
+  }, 15_000)
 })
 
 describe("optimizer gates", () => {
