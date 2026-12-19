@@ -249,6 +249,88 @@ export const compactionExtractor: Extractor = (episode) => {
 }
 
 /**
+ * message: AI-derived conclusions (user decision 2026-12-15).
+ *
+ * Not every durable memory is the user's own sentence: an agent's reasoned
+ * conclusion the conversation builds on is real value too ("有些是上下文
+ * AI 下的决策"). These candidates carry provenance "ai_derived" and start
+ * at LOW confidence in SESSION scope - promotion to a shared scope is
+ * earned by usage evidence (recall + useful feedback), never by approval
+ * prompts ("提取记忆决策不应该要人介入"). Only assistant/model messages
+ * are mined, and only through the same decision triggers, so generic
+ * narration without a decision statement produces nothing.
+ */
+export const aiDerivedExtractor: Extractor = (episode) => {
+  if (episode.kind !== "message") return []
+  const role = episodeRole(episode)
+  if (role !== "assistant" && role !== "model") return []
+  const out: SaveMemoryInput[] = []
+  DECISION_PATTERN.lastIndex = 0
+  let match = DECISION_PATTERN.exec(episode.content)
+  while (match !== null) {
+    const what = match.groups?.what?.trim()
+    if (what && what.length >= 8) {
+      out.push({
+        namespace: episode.namespace,
+        type: "decision",
+        content: cleanStatement(match[0].trim()),
+        summary: what.slice(0, 80),
+        tags: ["auto:ai-derived"],
+        importance: 0.4,
+        sourceEpisodeId: episode.id,
+        metadata: {
+          sessionId: episode.sessionId,
+          provenance: "ai_derived",
+          confidence: 0.4,
+          aiUsefulEvidence: 0,
+          ...(episode.metadata.projectDir ? { projectDir: episode.metadata.projectDir } : {}),
+        },
+      })
+    }
+    match = DECISION_PATTERN.exec(episode.content)
+  }
+  return out
+}
+
+/**
+ * message: Q&A-derived facts (user decision 2026-12-15).
+ *
+ * "用户的问答会积累记忆产生决策": a user question followed by a
+ * substantive assistant answer is itself durable knowledge. The capture
+ * pipeline attaches metadata.qaPair when it detects the pair (previous
+ * user message in the same session was a question), and this extractor
+ * turns it into a fact candidate with provenance "qa_derived" at low
+ * confidence in SESSION scope. Like ai_derived, promotion to a shared
+ * scope is earned by usage evidence, never by approval prompts.
+ */
+export const qaDerivedExtractor: Extractor = (episode) => {
+  if (episode.kind !== "message") return []
+  const pair = episode.metadata.qaPair as { question?: unknown; answer?: unknown } | undefined
+  if (!pair || typeof pair.question !== "string" || typeof pair.answer !== "string") return []
+  const question = pair.question.trim()
+  const answer = pair.answer.trim()
+  if (question.length < 4 || answer.length < 12) return []
+  return [
+    {
+      namespace: episode.namespace,
+      type: "fact",
+      content: cleanStatement(`Q: ${question}\nA: ${answer}`).slice(0, 600),
+      summary: question.slice(0, 80),
+      tags: ["auto:qa-derived"],
+      importance: 0.4,
+      sourceEpisodeId: episode.id,
+      metadata: {
+        sessionId: episode.sessionId,
+        provenance: "qa_derived",
+        confidence: 0.4,
+        aiUsefulEvidence: 0,
+        ...(episode.metadata.projectDir ? { projectDir: episode.metadata.projectDir } : {}),
+      },
+    },
+  ]
+}
+
+/**
  * Canonical extractor names: the metric keys (`extract:<name>`), the
  * suspension flags (`extractor:<name>:suspended`) and the tag map below
  * all agree on these strings. A test asserts they match
@@ -261,6 +343,8 @@ export const EXTRACTOR_NAMES = [
   "errorExtractor",
   "approvalExtractor",
   "compactionExtractor",
+  "aiDerivedExtractor",
+  "qaDerivedExtractor",
 ] as const
 
 /** auto:<tag> -> the extractor that produced it (feedback attribution) */
@@ -270,6 +354,8 @@ const EXTRACTOR_BY_TAG: Record<string, string> = {
   "auto:error": "errorExtractor",
   "auto:approval": "approvalExtractor",
   "auto:compaction": "compactionExtractor",
+  "auto:ai-derived": "aiDerivedExtractor",
+  "auto:qa-derived": "qaDerivedExtractor",
 }
 
 /** the extractor a feedback-tagged memory belongs to, when it is one */
@@ -292,4 +378,6 @@ export const DEFAULT_EXTRACTORS: Extractor[] = [
   errorExtractor,
   approvalExtractor,
   compactionExtractor,
+  aiDerivedExtractor,
+  qaDerivedExtractor,
 ]

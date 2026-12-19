@@ -405,6 +405,58 @@ export class SqliteStorage implements Storage {
     return { sessions: sessions.size, projects: projects.size, snapshots: snapshots.n }
   }
 
+  provenanceValueStats(input: {
+    sinceMs: number
+  }): Record<
+    string,
+    { memories: number; recalled: number; recalls: number; useful: number; useless: number }
+  > {
+    const provenanceOf = new Map<string, string>()
+    const memoryRows = this.db
+      .prepare(`SELECT id, metadata FROM memories WHERE superseded_by IS NULL`)
+      .all() as Array<{ id: string; metadata: string }>
+    for (const row of memoryRows) {
+      const metadata = JSON.parse(row.metadata) as { provenance?: unknown }
+      provenanceOf.set(
+        row.id,
+        typeof metadata.provenance === "string" ? metadata.provenance : "user_stated",
+      )
+    }
+    const stats: Record<
+      string,
+      { memories: number; recalled: number; recalls: number; useful: number; useless: number }
+    > = {}
+    const bucket = (provenance: string) => {
+      stats[provenance] ??= { memories: 0, recalled: 0, recalls: 0, useful: 0, useless: 0 }
+      return stats[provenance]!
+    }
+    for (const provenance of provenanceOf.values()) bucket(provenance).memories++
+    const recalledIds = new Set<string>()
+    const episodes = this.db
+      .prepare(`SELECT metadata FROM episodes WHERE kind = 'query' AND created_at >= ?`)
+      .all(input.sinceMs) as Array<{ metadata: string }>
+    for (const row of episodes) {
+      const metadata = JSON.parse(row.metadata) as { hits?: unknown }
+      if (!Array.isArray(metadata.hits)) continue
+      for (const hit of metadata.hits) {
+        if (typeof hit !== "object" || hit === null) continue
+        const record = hit as { id?: unknown; useful?: unknown; useless?: unknown }
+        if (typeof record.id !== "string") continue
+        const provenance = provenanceOf.get(record.id)
+        if (!provenance) continue
+        const b = bucket(provenance)
+        b.recalls++
+        if (record.useful === true) b.useful++
+        if (record.useless === true) b.useless++
+        if (!recalledIds.has(record.id)) {
+          recalledIds.add(record.id)
+          b.recalled++
+        }
+      }
+    }
+    return stats
+  }
+
   sessionFlow(input: { sessionId?: string; sinceMs: number; limit?: number }): SessionFlowResult {
     if (!input.sessionId) {
       // recent sessions by activity; decisions attribute through their

@@ -350,6 +350,7 @@ async function runTimeline(args: {
         queryLog,
         view: args.view === "dev" ? "dev" : "user",
         continuity: p.storage.recallContinuity({ sinceMs }),
+        provenance: p.storage.provenanceValueStats({ sinceMs }),
         type: args.memoryType,
       })
       const outputPath = resolvePath(args.output ?? "geoplana-timeline.html")

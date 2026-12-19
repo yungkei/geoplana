@@ -8,7 +8,7 @@ import {
   type Memory,
   type SaveMemoryInput,
 } from "../types.js"
-import { DEFAULT_EXTRACTORS, type Extractor } from "./extractors.js"
+import { DEFAULT_EXTRACTORS, type Extractor, episodeRole } from "./extractors.js"
 import type { MemoryService } from "./memory-service.js"
 import { suspendedExtractors } from "./params.js"
 import { projectDirOf, projectNamespace, scopeForType } from "./scope.js"
@@ -81,6 +81,11 @@ export class CaptureService {
 
     const extracted: Memory[] = []
     if (parsed.extract && clean.length <= this.maxExtractChars) {
+      // Q&A pair detection (docs/REVIEW-EVALUATION / user decision
+      // 2026-12-15): an assistant answer following a user question in the
+      // same session is durable knowledge. Attach the pair as metadata so
+      // qaDerivedExtractor can mine it - the raw episodes stay unchanged.
+      const episodeForExtraction = this.attachQaPair(episode)
       // feedback-driven suspension (docs/SELF-TUNING.md §11b): an extractor
       // whose memories kept drawing useless feedback is skipped for new
       // captures. The episode archive is unaffected - only extraction is
@@ -91,7 +96,7 @@ export class CaptureService {
           this.storage.recordMetric(`extract:${extractor.name}:suspended`, 1)
           continue
         }
-        const candidates = extractor(episode)
+        const candidates = extractor(episodeForExtraction)
         // per-extractor outcome counter: the zero rate over time tells which
         // extractor never fires (dead weight) and which one produces the
         // memories that later prove useful
@@ -119,6 +124,11 @@ export class CaptureService {
    * promoted into a shared scope would be read by every future session.
    */
   private route(candidate: SaveMemoryInput, episode: Episode): SaveMemoryInput {
+    // ai_derived and qa_derived memories never auto-promote: they start in
+    // session scope and earn a shared scope only through usage evidence
+    // (the feedback path) - never through approval prompts
+    const provenance = candidate.metadata?.provenance
+    if (provenance === "ai_derived" || provenance === "qa_derived") return candidate
     const scope = scopeForType(candidate.type)
     if (scope === "session") return candidate
     const projectDir = projectDirOf(episode.metadata)
@@ -140,6 +150,47 @@ export class CaptureService {
         ...candidate.metadata,
         scope,
         ...(projectDir ? { projectDir } : {}),
+      },
+    }
+  }
+
+  /**
+   * Attach a Q&A pair to an assistant message when the previous user
+   * message in the same session was a question. The check is cheap and
+   * bounded: only the latest few message episodes of the session are
+   * inspected, and the raw episode is never mutated.
+   */
+  private attachQaPair(episode: Episode): Episode {
+    if (episode.kind !== "message") return episode
+    const role = episodeRole(episode)
+    if (role !== "assistant" && role !== "model") return episode
+    if (!episode.sessionId) return episode
+    const recent = this.storage.listEpisodes({
+      sessionId: episode.sessionId,
+      kind: "message",
+      limit: 4,
+    })
+    const previousUser = recent.find(
+      (e) =>
+        e.id !== episode.id &&
+        episodeRole(e) !== "assistant" &&
+        episodeRole(e) !== "model" &&
+        e.content.trim().length > 0,
+    )
+    if (!previousUser) return episode
+    const question = previousUser.content.trim()
+    // a question mark or a leading wh-word marks a question, in either language
+    if (
+      !/[?？]/.test(question) &&
+      !/^(what|why|how|when|where|which|who|whose|是否|怎么|如何|什么|为什么|哪|谁)/i.test(question)
+    ) {
+      return episode
+    }
+    return {
+      ...episode,
+      metadata: {
+        ...episode.metadata,
+        qaPair: { question, answer: episode.content },
       },
     }
   }

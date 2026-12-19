@@ -250,6 +250,18 @@ export interface Storage {
     projects: number
     snapshots: number
   }
+  /**
+   * Value by memory source (P3): for each provenance (user_stated /
+   * ai_derived / qa_derived), how many memories exist, how many were
+   * recalled, and how their outcomes split. This is the evidence for
+   * "AI/QA-derived memories actually prove useful", not just counts.
+   */
+  provenanceValueStats(input: {
+    sinceMs: number
+  }): Record<
+    string,
+    { memories: number; recalled: number; recalls: number; useful: number; useless: number }
+  >
 
   // -- episodes ------------------------------------------------------------
   insertEpisode(episode: Episode): void

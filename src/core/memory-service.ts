@@ -17,6 +17,7 @@ import {
 } from "../types.js"
 import { extractorNameForTag, SUSPENSION } from "./extractors.js"
 import { setExtractorSuspended } from "./params.js"
+import { projectNamespace } from "./scope.js"
 import {
   CONFLICT_OVERLAP,
   isConflictSilenced,
@@ -304,7 +305,40 @@ export class MemoryService {
       return { memory: updated, creditedRank: null }
     }
     const creditedRank = this.attributeUse(parsed.id, { useful: true })
+    this.promoteAiDerived(updated)
     return { memory: updated, creditedRank }
+  }
+
+  /**
+   * Evidence-driven promotion for AI-derived memories (user decision
+   * 2026-12-15: no approval prompts). Useful feedback IS the approval:
+   * each useful outcome raises the confidence a little, and two useful
+   * outcomes earn the shared project scope. Memories nobody ever finds
+   * useful simply stay in session scope and fade with the retention
+   * curve - no human intervention anywhere in the loop.
+   */
+  private promoteAiDerived(memory: Memory): void {
+    const provenance = memory.metadata.provenance
+    if (provenance !== "ai_derived" && provenance !== "qa_derived") return
+    const previous =
+      typeof memory.metadata.aiUsefulEvidence === "number"
+        ? (memory.metadata.aiUsefulEvidence as number)
+        : 0
+    const evidence = previous + 1
+    const next: Record<string, unknown> = { ...memory.metadata, aiUsefulEvidence: evidence }
+    const PROMOTE_AT = 2
+    const projectDir = typeof next.projectDir === "string" ? next.projectDir : undefined
+    if (evidence >= PROMOTE_AT && memory.namespace.startsWith("session:") && projectDir) {
+      // earned sharing: the memory proved useful more than once, so it
+      // leaves the session silo and becomes visible to later sessions
+      this.storage.moveMemoryToNamespace(memory.id, projectNamespace(projectDir))
+      next.confidence = 0.7
+      next.scope = "project"
+    } else {
+      const confidence = typeof next.confidence === "number" ? next.confidence : 0.4
+      next.confidence = Math.min(0.7, confidence + 0.1)
+    }
+    this.storage.updateMemory(memory.id, { metadata: next })
   }
 
   /**

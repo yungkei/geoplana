@@ -281,6 +281,11 @@ function renderUserHtml(
     generatedAt?: number
     /** storage-derived continuity evidence (sessions/projects/snapshots) */
     continuity?: { sessions: number; projects: number; snapshots: number }
+    /** per-provenance value breakdown (P3) */
+    provenance?: Record<
+      string,
+      { memories: number; recalled: number; recalls: number; useful: number; useless: number }
+    >
     /** memory type being reported (default decision) */
     type?: string
   },
@@ -375,6 +380,22 @@ function renderUserHtml(
     continuityCard = `<h2>continuity</h2><div class="card" style="padding-top:16px;padding-bottom:16px"><ul class="facts">${facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`
   }
 
+  // P3: value by memory source - are AI/QA-derived memories proving useful?
+  let provenanceCard = ""
+  if (options.provenance) {
+    const rows = Object.entries(options.provenance)
+      .filter(([, v]) => v.memories > 0)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([name, v]) => {
+        const rate = v.recalls > 0 ? `${Math.round((v.useful / v.recalls) * 100)}%` : "n/a"
+        return `<tr><td>${esc(name)}</td><td>${v.memories}</td><td>${v.recalled}</td><td>${v.recalls}</td><td>${v.useful}</td><td>${v.useless}</td><td>${rate}</td></tr>`
+      })
+      .join("\n")
+    if (rows) {
+      provenanceCard = `<h2>memory sources</h2><div class="card" style="padding-top:16px;padding-bottom:16px"><table><thead><tr><th>source</th><th>memories</th><th>recalled</th><th>recalls</th><th>useful</th><th>useless</th><th>useful rate</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    }
+  }
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -423,6 +444,7 @@ ${note}
 <h2>useful recalls - which query helped, and when</h2>
 <div class="card" style="padding-top:16px;padding-bottom:16px">${usefulTable}</div>
 ${continuityCard}
+${provenanceCard}
 <p class="legend">activity bars:<span class="swatch" style="background:#16a34a"></span>useful<span class="swatch" style="background:#dc2626"></span>useless<span class="swatch" style="background:#9ca3af"></span>unlabeled | troubleshooting view: geoplana timeline --html --view dev</p>
 </body>
 </html>
@@ -438,6 +460,10 @@ export function renderTimelineHtml(
     generatedAt?: number
     view?: "user" | "dev"
     continuity?: { sessions: number; projects: number; snapshots: number }
+    provenance?: Record<
+      string,
+      { memories: number; recalled: number; recalls: number; useful: number; useless: number }
+    >
     type?: string
   },
 ): string {
