@@ -19,8 +19,22 @@ export const ConfigSchema = z.object({
     .object({
       /** skip structured extraction for events larger than this (chars) */
       maxExtractChars: z.number().int().default(20000),
+      /**
+       * off = deterministic keyword extractors run on capture (default).
+       * host = lossless episode archive only; semantic memory writing comes
+       * from host-model consolidation via memory_consolidate/memory_apply.
+       */
+      extractionMode: z.enum(["off", "host"]).default("off"),
+      /**
+       * Optional regex-based secondary writers. Both DEFAULT OFF (measured
+       * noise audit 2026-12-26: together they produced >75% of new active
+       * noise - quoted/meta discussion slices from aiDerived and harness
+       * synthetic-message QA pairs from qaDerived).
+       */
+      aiDerived: z.boolean().default(false),
+      qaDerived: z.boolean().default(false),
     })
-    .default({ maxExtractChars: 20000 }),
+    .default({ maxExtractChars: 20000, extractionMode: "off", aiDerived: false, qaDerived: false }),
   recall: z
     .object({
       /** classify the prompt's intent and soft-boost matching memory types */
@@ -31,8 +45,55 @@ export const ConfigSchema = z.object({
       limit: z.number().int().min(1).max(20).default(3),
       /** print a one-line stderr notice whenever a recall surfaces memories */
       notice: z.boolean().default(false),
+      /**
+       * UMP read protocol (Phase 0 anti-pollution). All bounded, all
+       * deterministic; memory writes are never deleted by this policy.
+       */
+      channelSeparation: z.boolean().default(true),
+      /** max rule-channel items per recall injection */
+      ruleBudget: z.number().int().min(0).max(5).default(1),
+      /** absolute evidence floor: minimum fraction of query content tokens matched in content */
+      minCoverage: z.number().min(0).max(1).default(0.2),
+      /** minimum concept-bridge corroborations for expansion-only matches to inject */
+      minBridge: z.number().int().min(1).max(6).default(2),
+      /** implicit credit: cool down memories repeatedly injected and not used */
+      implicitCredit: z.boolean().default(true),
+      /** user turns an injected memory has to be used before counting ignored */
+      ignoreWindowTurns: z.number().int().min(1).max(10).default(1),
+      /** consecutive ignored windows before a cooldown starts */
+      cooldownInjections: z.number().int().min(1).max(20).default(3),
+      /** how many recall cycles a cooled-down memory is suppressed */
+      cooldownTurns: z.number().int().min(1).max(50).default(5),
+      /** contextualize deictic/underspecified prompts with session entities */
+      queryContextualization: z.boolean().default(true),
+      /** how many recent user messages supply contextual entities */
+      contextWindowTurns: z.number().int().min(1).max(10).default(4),
+      /** max contextual entity terms added to a deictic query */
+      maxContextTerms: z.number().int().min(1).max(16).default(6),
+      /** max non-pinned recent items in the automatic session-start bundle */
+      sessionStartRecentLimit: z.number().int().min(0).max(20).default(5),
+      /** small bounded context-fit tilt among already-evidence-qualified candidates */
+      contextFitBoost: z.number().min(0).max(0.3).default(0.15),
     })
-    .default({ intent: true, expansion: true, limit: 3, notice: false }),
+    .default({
+      intent: true,
+      expansion: true,
+      limit: 3,
+      notice: false,
+      channelSeparation: true,
+      ruleBudget: 1,
+      minCoverage: 0.2,
+      minBridge: 2,
+      implicitCredit: true,
+      ignoreWindowTurns: 1,
+      cooldownInjections: 3,
+      cooldownTurns: 5,
+      queryContextualization: true,
+      contextWindowTurns: 4,
+      maxContextTerms: 6,
+      sessionStartRecentLimit: 5,
+      contextFitBoost: 0.15,
+    }),
   metrics: z
     .object({
       /**

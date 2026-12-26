@@ -10,6 +10,10 @@ export { ContextService } from "./core/context-service.js"
 export type { ScanFinding, ScanIssue, ScanReport } from "./core/doctor-scan.js"
 export { scanMemories } from "./core/doctor-scan.js"
 export { isExpired, validUntilOf } from "./core/expiry.js"
+export {
+  isStatusReportProposal,
+  pickApprovableProposal,
+} from "./core/extractors.js"
 export { Geoplana } from "./core/geoplana.js"
 export { MemoryService } from "./core/memory-service.js"
 export { aggregateMetrics } from "./core/metrics.js"
@@ -20,6 +24,21 @@ export { OptimizeService } from "./core/optimize-service.js"
 export { defaultParams, nonDefaultParams, PARAM_SPEC, resolveParams } from "./core/params.js"
 export { sharingBlock } from "./core/promotion.js"
 export {
+  applyRecallPolicy,
+  buildContextualQuery,
+  creditOf,
+  evaluateImplicitCredit,
+  hasAbsoluteEvidence,
+  isCreditCooling,
+  isCreditExempt,
+  looksUsed,
+  needsContextualQuery,
+  type RecallCredit,
+  recordRecallInjections,
+  type UmpContextMeta,
+  umpContextOf,
+} from "./core/recall-policy.js"
+export {
   normalizeProjectDir,
   projectNamespace,
   projectSlug,
@@ -28,7 +47,29 @@ export {
   scopeForType,
 } from "./core/scope.js"
 export { SearchService } from "./core/search-service.js"
-export { cleanStatement, isDurableStatement, statementIssue } from "./core/statement.js"
+export {
+  cleanStatement,
+  isDurableStatement,
+  isFragmentary,
+  statementIssue,
+} from "./core/statement.js"
+export { neutralizeProtocolTags } from "./core/text.js"
+export {
+  CURRENT_UMP_VERSION,
+  hasUnresolvedPronoun,
+  type UmpCapabilities,
+  type UmpConsolidateInput,
+  type UmpConsolidatePacket,
+  UmpEnvelopeSchema,
+  type UmpKind,
+  UmpOpMcpSchema,
+  type UmpOpResult,
+  UmpOpSchema,
+  type UmpOpStatus,
+  type UmpReceipt,
+  UmpRecordInputSchema,
+  UmpService,
+} from "./core/ump-service.js"
 export { createEmbeddingProvider } from "./embedding/index.js"
 export { OllamaEmbeddingProvider } from "./embedding/ollama.js"
 export type { EmbeddingProvider } from "./embedding/provider.js"

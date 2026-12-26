@@ -386,7 +386,7 @@ export class RetentionService {
         outcomes: extractionOutcomes,
         suspended: [...suspendedExtractors(this.storage)],
         promoteShared: counts.get("promote:shared") ?? 0,
-        promoteBlocked: counts.get("promote:blocked") ?? 0,
+        promoteBlocked: counts.get("extract:blocked:fragment") ?? 0,
         promoteBlockedRole: counts.get("promote:blocked:role") ?? 0,
       },
       valueAudit,

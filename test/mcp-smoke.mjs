@@ -30,8 +30,8 @@ const call = async (tool, args) => {
 
 const tools = await client.listTools()
 check(
-  "11 tools registered",
-  tools.tools.length === 11 &&
+  "13 tools registered",
+  tools.tools.length === 13 &&
     tools.tools.every((t) => t.name.startsWith("memory_")),
 )
 // registry metadata hygiene (glama score): every tool has an annotated
@@ -90,6 +90,10 @@ check(
   "search finds seeded memory",
   hits.length >= 1 && hits[0]?.memory?.content === "接口返回统一使用 JSON 格式",
 )
+check(
+  "memory_search exposes applicability context fields",
+  hits.every((h) => h && "appliesWhen" in h && "contextState" in h),
+)
 
 const fb = await call("memory_feedback", { id: hits[0].id, useful: true })
 check("feedback credits the search that surfaced the memory", fb.creditedRank === 1)
@@ -101,6 +105,57 @@ const cap = await call("memory_capture", {
   metadata: { tool: "bash", command: "npm test" },
 })
 check("capture archives a tool event without mining it", cap.extracted.length === 0)
+
+// UMP two-tool consolidation + idempotency over real MCP stdio
+const msgCap = await call("memory_capture", {
+  namespace: "session:ump-s",
+  sessionId: "ump-s",
+  kind: "message",
+  content: "user: We decided to use ZephyrMcpCache for local caching",
+  metadata: { role: "user", projectDir: "/ump-project" },
+})
+const pkt = await call("memory_consolidate", { sessionId: "ump-s", windowSize: 10 })
+check(
+  "memory_consolidate returns a bounded packet with batchId and window",
+  pkt.umpVersion === "0.1" &&
+    typeof pkt.batchId === "string" &&
+    pkt.window.some((w) => w.id === msgCap.episode.id) &&
+    Array.isArray(pkt.rules) &&
+    pkt.capabilities?.limits?.maxOps >= 1,
+)
+const applyToolInfo = tools.tools.find((t) => t.name === "memory_apply")
+check(
+  "memory_apply advertises structured ops item schema hints",
+  Boolean(applyToolInfo?.inputSchema?.properties?.ops?.items?.properties?.op),
+)
+const applyArgs = {
+  umpVersion: "0.1",
+  batchId: pkt.batchId,
+  ops: [
+    {
+      op: "ADD",
+      record: {
+        kind: "decision",
+        statement: "Local cache engine is ZephyrMcpCache",
+        context: { appliesWhen: "local caching" },
+        provenance: {
+          sourceEpisodeIds: [msgCap.episode.id],
+          actor: "user",
+          extraction: "host-model",
+          verbatimAnchor: "We decided to use ZephyrMcpCache",
+        },
+      },
+    },
+  ],
+}
+const applied1 = await call("memory_apply", applyArgs)
+const applied2 = await call("memory_apply", applyArgs)
+check(
+  "memory_apply commits verified op and replays idempotently by batchId",
+  applied1.applied === 1 &&
+    applied2.applied === 1 &&
+    JSON.stringify(applied1) === JSON.stringify(applied2),
+)
 
 const resolveErr = await client
   .callTool({
@@ -140,7 +195,7 @@ const bareTransport = new StdioClientTransport({
 const bareClient = new Client({ name: "mcp-bare-smoke", version: "0.0.1" })
 await bareClient.connect(bareTransport)
 const bareTools = await bareClient.listTools()
-check("bare binary (no mcp arg) serves MCP over piped stdio", bareTools.tools.length === 11)
+check("bare binary (no mcp arg) serves MCP over piped stdio", bareTools.tools.length === 13)
 await bareClient.close()
 
 rmSync(home, { recursive: true, force: true })

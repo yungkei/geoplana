@@ -17,6 +17,7 @@ import {
 } from "../types.js"
 import { extractorNameForTag, SUSPENSION } from "./extractors.js"
 import { setExtractorSuspended } from "./params.js"
+import { creditAfterExplicitUse, isCreditCooling } from "./recall-policy.js"
 import { projectNamespace } from "./scope.js"
 import {
   CONFLICT_OVERLAP,
@@ -99,7 +100,9 @@ export class MemoryService {
 
     const dup = this.storage.findMemoryByHash(parsed.namespace, hash)
     if (dup && !dup.supersededBy) {
-      this.storage.bumpImportance(dup.id, 0.05)
+      // no Matthew effect: an item already cooling down from repeated
+      // ignored injections must not gain importance by being re-merged
+      if (!isCreditCooling(dup)) this.storage.bumpImportance(dup.id, 0.05)
       this.storage.touchMemory(dup.id)
       // merge counter: a rising rate means extraction keeps producing the
       // same candidates (dedupe working), or a memory is being re-stated
@@ -112,6 +115,15 @@ export class MemoryService {
     }
 
     const now = Date.now()
+    const metadata: Record<string, unknown> = { ...parsed.metadata }
+    if (parsed.context) {
+      // UMP context fields live under metadata.umpContext (separate from any
+      // legacy free-form metadata key named "context")
+      metadata.umpContext = {
+        ...((metadata.umpContext as Record<string, unknown> | undefined) ?? {}),
+        ...parsed.context,
+      }
+    }
     const memory: Memory = {
       id: uuidv7(),
       namespace: parsed.namespace,
@@ -119,7 +131,7 @@ export class MemoryService {
       content: parsed.content,
       summary: parsed.summary ?? null,
       tags: parsed.tags,
-      metadata: parsed.metadata,
+      metadata,
       importance: parsed.importance,
       pinned: parsed.pinned,
       supersededBy: null,
@@ -308,9 +320,13 @@ export class MemoryService {
     if (!memory) throw new Error(`memory not found: ${parsed.id}`)
     const key = parsed.useful ? "feedbackUseful" : "feedbackUseless"
     const count = typeof memory.metadata[key] === "number" ? (memory.metadata[key] as number) : 0
-    const updated = this.storage.updateMemory(parsed.id, {
-      metadata: { ...memory.metadata, [key]: count + 1 },
-    })!
+    const metadata: Record<string, unknown> = { ...memory.metadata, [key]: count + 1 }
+    if (parsed.useful) {
+      // explicit user usefulness overrides implicit cooldown immediately
+      const nextCredit = creditAfterExplicitUse(memory)
+      if (nextCredit) metadata.recallCredit = nextCredit
+    }
+    const updated = this.storage.updateMemory(parsed.id, { metadata })!
     this.storage.recordMetric(parsed.useful ? "feedback:useful" : "feedback:useless", 1)
     this.recordExtractorOutcome(memory, parsed.useful)
     if (!parsed.useful) {
@@ -348,6 +364,13 @@ export class MemoryService {
       this.storage.moveMemoryToNamespace(memory.id, projectNamespace(projectDir))
       next.confidence = 0.7
       next.scope = "project"
+      if (next.umpContext && typeof next.umpContext === "object") {
+        // evidence promotion confirms a proposed claim into accepted state
+        next.umpContext = {
+          ...(next.umpContext as Record<string, unknown>),
+          state: "accepted",
+        }
+      }
     } else {
       const confidence = typeof next.confidence === "number" ? next.confidence : 0.4
       next.confidence = Math.min(0.7, confidence + 0.1)

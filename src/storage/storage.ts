@@ -176,6 +176,19 @@ export interface Storage {
   insertMemory(memory: Memory): void
   getMemory(id: string): Memory | null
   updateMemory(id: string, patch: UpdateMemoryInput): Memory | null
+  /**
+   * Shallow-merge keys into metadata WITHOUT touching updated_at, access
+   * counters or FTS. Credit/recall bookkeeping uses this so that writing
+   * outcome metadata never masquerades as freshness (which would boost
+   * recency and re-surface the item).
+   */
+  mergeMemoryMetadata(id: string, patch: Record<string, unknown>): void
+  /** bounded query over recall-credit metadata (UMP implicit credit) */
+  listRecallCredits(filter: {
+    pendingSessionId?: string
+    cooling?: boolean
+    limit: number
+  }): Memory[]
   deleteMemory(id: string): boolean
   listMemories(filter: MemoryFilter): Memory[]
   findMemoryByHash(namespace: string, contentHash: string): Memory | null

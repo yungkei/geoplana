@@ -9,16 +9,41 @@ import {
   type Memory,
   type SaveMemoryInput,
 } from "../types.js"
-import { DEFAULT_EXTRACTORS, type Extractor, episodeRole } from "./extractors.js"
+import { DEFAULT_EXTRACTORS, type Extractor, episodeRole, isHarnessEnvelope } from "./extractors.js"
 import type { MemoryService } from "./memory-service.js"
 import { suspendedExtractors } from "./params.js"
 import { projectDirOf, projectNamespace, scopeForType } from "./scope.js"
-import { statementIssue } from "./statement.js"
+import { isFragmentary } from "./statement.js"
 import { contentHash, stripPrivate } from "./text.js"
 
 /** "change that/this plan to X", with a bounded gap before the replacement verb */
 const ANAPHORIC_CORRECTION =
   /(?:把)?(?:那个|这个|上述|前面|之前)(?:方案|决定|选择|工具|做法).{0,40}(?:改为|改成|改用|换成)/
+
+/** Default UMP state/polarity tags for auto-extracted candidates. */
+function defaultUmpContext(candidate: SaveMemoryInput): Record<string, unknown> | null {
+  if (
+    candidate.type !== "decision" &&
+    candidate.type !== "preference" &&
+    candidate.type !== "instruction"
+  ) {
+    return null
+  }
+  const polarity = /^(?:不|别|禁止|避免|never\b|do not\b|don't\b|must not\b)/i.test(
+    candidate.content,
+  )
+    ? "negate"
+    : "affirm"
+  // user-stated and user-approved decisions are accepted; an AI-derived idea
+  // stays "proposed" until external outcome evidence confirms it
+  const state =
+    candidate.type === "decision"
+      ? candidate.metadata?.provenance === "ai_derived"
+        ? "proposed"
+        : "accepted"
+      : undefined
+  return { ...(state ? { state } : {}), polarity }
+}
 
 export class CaptureService {
   constructor(
@@ -26,6 +51,8 @@ export class CaptureService {
     private readonly memories: MemoryService,
     private readonly extractors: Extractor[] = DEFAULT_EXTRACTORS,
     private readonly maxExtractChars = 20000,
+    private readonly extractionMode: "off" | "host" = "off",
+    private readonly extractorToggles: { aiDerived?: boolean; qaDerived?: boolean } = {},
   ) {}
 
   /**
@@ -99,7 +126,21 @@ export class CaptureService {
       // captures. The episode archive is unaffected - only extraction is
       // suspended, and the counter below is the evidence that it fired.
       const suspended = suspendedExtractors(this.storage)
-      for (const extractor of this.extractors) {
+      // extractionMode = "host": archive episodes losslessly and defer
+      // semantic memory writing to host-model consolidation (two tools),
+      // never run parallel keyword semantic writers alongside it
+      const activeExtractors =
+        this.extractionMode === "host"
+          ? []
+          : this.extractors.filter((ex) => {
+              if (ex.name === "aiDerivedExtractor") return this.extractorToggles.aiDerived === true
+              if (ex.name === "qaDerivedExtractor") return this.extractorToggles.qaDerived === true
+              return true
+            })
+      if (activeExtractors.length === 0) {
+        this.storage.recordMetric("capture:extractSuppressed", 1)
+      }
+      for (const extractor of activeExtractors) {
         if (suspended.has(extractor.name)) {
           this.storage.recordMetric(`extract:${extractor.name}:suspended`, 1)
           continue
@@ -110,7 +151,14 @@ export class CaptureService {
         // memories that later prove useful
         this.storage.recordMetric(`extract:${extractor.name}`, candidates.length)
         for (const candidate of candidates) {
-          const saved = this.memories.save(this.route(candidate, episode))
+          const evidence = this.contextEvidenceOf(episode)
+          const metadata: Record<string, unknown> = { ...candidate.metadata }
+          if (evidence) metadata.contextEvidence = evidence
+          const ump = defaultUmpContext(candidate)
+          if (ump) metadata.umpContext = ump
+          const routed = this.route({ ...candidate, metadata }, episode)
+          if (!routed) continue // fragment dropped before storage
+          const saved = this.memories.save(routed)
           extracted.push(saved.memory)
           if (saved.conflicts.length > 0) {
             conflicts.push({ memoryId: saved.memory.id, candidates: saved.conflicts })
@@ -137,7 +185,25 @@ export class CaptureService {
    * shared scope would be read by every future session, and an episode
    * with no role cannot prove the rule came from the user.
    */
-  private route(candidate: SaveMemoryInput, episode: Episode): SaveMemoryInput {
+  private route(candidate: SaveMemoryInput, episode: Episode): SaveMemoryInput | null {
+    // Quality gate runs FIRST, before any scope routing: a fragment is noise
+    // in ANY scope, not just shared. The gate used to sit only in the shared
+    // branch below, so ai_derived / approval / session candidates (which
+    // return early) reached storage unchecked - measured: 9 fragment
+    // memories (code-comment scraps ending in `|` or `：`, and status
+    // reports) polluted one session's recall within a day of 1.4.0. Errors
+    // carry their own isErrorFragment gate in the extractor; facts are Q&A
+    // pairs (legitimately multi-line), so only sentence-types gate here.
+    // The raw episode archive keeps the source text either way.
+    if (
+      (candidate.type === "decision" ||
+        candidate.type === "preference" ||
+        candidate.type === "instruction") &&
+      isFragmentary(candidate.content)
+    ) {
+      this.storage.recordMetric("extract:blocked:fragment", 1)
+      return null
+    }
     // ai_derived and qa_derived memories never auto-promote: they start in
     // session scope and earn a shared scope only through usage evidence
     // (the feedback path) - never through approval prompts
@@ -160,12 +226,6 @@ export class CaptureService {
     const projectDir = projectDirOf(episode.metadata)
     // without project context there is nowhere project-scoped to put it
     if (scope === "project" && !projectDir) return candidate
-    if (statementIssue(candidate.content)) {
-      // promotion-gate outcome: a fragment stays session-scoped because a
-      // shared scope is read by every later session
-      this.storage.recordMetric("promote:blocked", 1)
-      return candidate
-    }
     const namespace = scope === "global" ? "global" : projectNamespace(projectDir!)
     // promotion-gate outcome: a durable statement reached a shared scope
     this.storage.recordMetric("promote:shared", 1)
@@ -178,6 +238,39 @@ export class CaptureService {
         ...(projectDir ? { projectDir } : {}),
       },
     }
+  }
+
+  /**
+   * Phase 0 anti-context-loss anchor: keep up to two neighbouring message
+   * turns (bounded to 400 chars) alongside the extracted statement in
+   * metadata.contextEvidence. The statement itself and the lossless episode
+   * are unchanged - downstream readers get the background the sentence was
+   * said in without treating it as the statement itself.
+   */
+  private contextEvidenceOf(episode: Episode): string | null {
+    if (episode.kind !== "message" || !episode.sessionId) return null
+    const recent = this.storage.listEpisodes({
+      sessionId: episode.sessionId,
+      kind: "message",
+      limit: 5,
+    })
+    const parts = recent
+      .filter(
+        (e) => e.id !== episode.id && episodeRole(e) !== "tool" && episodeRole(e) !== "system",
+      )
+      .slice(0, 2)
+      .reverse()
+      .map((e) => {
+        const role = episodeRole(e) ?? "message"
+        const text = e.content
+          .replace(/^(?:user|assistant|model):\s*/i, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 180)
+        return `${role}: ${text}`
+      })
+    const joined = parts.join(" | ").slice(0, 400)
+    return joined.length > 0 ? joined : null
   }
 
   /**
@@ -194,17 +287,28 @@ export class CaptureService {
     const recent = this.storage.listEpisodes({
       sessionId: episode.sessionId,
       kind: "message",
-      limit: 4,
+      limit: 6,
     })
+    // Strict user role only: harness 'synthetic' background results and tool
+    // outputs are never questions, and content wrappers are excluded too.
     const previousUser = recent.find(
       (e) =>
         e.id !== episode.id &&
-        episodeRole(e) !== "assistant" &&
-        episodeRole(e) !== "model" &&
+        episodeRole(e) === "user" &&
+        !isHarnessEnvelope(e.content) &&
         e.content.trim().length > 0,
     )
     if (!previousUser) return episode
-    const question = previousUser.content.trim()
+    // one question pairs with at most ONE assistant answer: without this, a
+    // single user question followed by 3 assistant narration segments
+    // produced 3 separate QA memories (measured in real store 2026-12-24).
+    const alreadyPaired = this.storage
+      .listMemories({ namespaces: [episode.namespace], types: ["fact"], limit: 100 })
+      .some((m) => m.metadata.qaQuestionId === previousUser.id)
+    if (alreadyPaired) return episode
+
+    const question = previousUser.content.trim().replace(/^user:\s*/i, "")
+    const answer = episode.content.trim().replace(/^(?:assistant|model):\s*/i, "")
     // a question mark or a leading wh-word marks a question, in either language
     if (
       !/[?？]/.test(question) &&
@@ -216,7 +320,7 @@ export class CaptureService {
       ...episode,
       metadata: {
         ...episode.metadata,
-        qaPair: { question, answer: episode.content },
+        qaPair: { question, answer, questionId: previousUser.id },
       },
     }
   }

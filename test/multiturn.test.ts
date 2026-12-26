@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { ConfigSchema } from "../src/config.js"
 import { Geoplana } from "../src/core/geoplana.js"
 import { handleEvent } from "../src/hooks/handler.js"
 import { createStorage, type Storage } from "../src/storage/index.js"
@@ -106,5 +107,51 @@ describe("multi-turn corrections", () => {
     expect(conflicts![0]!.candidates.some((candidate) => candidate.id === old.id)).toBe(true)
     expect(projectDecisions()).toHaveLength(2)
     expect(p.memories.get(old.id)!.supersededBy).toBeNull()
+  })
+})
+
+describe("fragment storage gate", () => {
+  it("drops an ai-derived fragment ending in a code pipe", () => {
+    // aiDerived is opt-in; enable explicitly to test the fragment gate on its output
+    const local = new Geoplana(
+      createStorage(join(dir, "ai-opt-in.db")),
+      ConfigSchema.parse({ capture: { aiDerived: true } }),
+    )
+    try {
+      handleEvent(local, "turn-end", {
+        sessionId: "s1",
+        projectDir: PROJECT,
+        messages: [{ role: "assistant", text: "改为按扩展分 tab，tab 栏保证不展示不全 |" }],
+      })
+      const decisions = local.memories.list({
+        namespaces: [PROJECT_NS, "session:s1"],
+        types: ["decision"],
+      })
+      expect(decisions.some((m) => m.content.includes("按扩展分 tab"))).toBe(false)
+      expect(local.storage.metricsSince(0, "extract:blocked:fragment").length).toBeGreaterThan(0)
+    } finally {
+      local.close()
+    }
+  })
+
+  it("rejects a status-report approval at the proposal stage (never extracted)", () => {
+    turn([
+      { role: "assistant", text: "核实完毕——本轮三项改动全部已落地，应用关闭前再确认一次" },
+      { role: "user", text: "好" },
+    ])
+    const approvals = p.memories
+      .list({ namespaces: [PROJECT_NS, "session:s1"], types: ["decision"] })
+      .filter((m) => m.tags.includes("auto:approval"))
+    // rejected BEFORE candidate creation (stronger than creating then dropping)
+    expect(approvals).toHaveLength(0)
+    expect(p.storage.metricsSince(0, "extract:approvalExtractor")[0]?.durationMs ?? 0).toBe(0)
+  })
+
+  it("still stores a short complete CJK decision (no English length bias)", () => {
+    turn([{ role: "user", text: "决定切换到灰度发布策略" }])
+    const decisions = p.memories
+      .list({ namespaces: [PROJECT_NS], types: ["decision"] })
+      .filter((m) => m.tags.includes("auto:decision"))
+    expect(decisions.some((m) => m.content.includes("灰度发布策略"))).toBe(true)
   })
 })

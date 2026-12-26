@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
+import { ConfigSchema } from "../src/config.js"
 import { Geoplana } from "../src/core/geoplana.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
 import { SqliteStorage } from "../src/storage/sqlite-storage.js"
@@ -13,7 +14,11 @@ beforeAll(() => {
 })
 
 function makeGeoplana(): Geoplana {
-  return new Geoplana(new SqliteStorage(openMemoryDatabase()))
+  // qaDerived auto-extraction is opt-in (off by default since 2026-12 noise audit)
+  return new Geoplana(
+    new SqliteStorage(openMemoryDatabase()),
+    ConfigSchema.parse({ capture: { qaDerived: true } }),
+  )
 }
 
 describe("Q&A-derived memories", () => {

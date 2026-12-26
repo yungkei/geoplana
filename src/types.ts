@@ -75,6 +75,26 @@ export interface Episode {
 // tags/namespaces, 6 = the full memory-type enum.
 // ---------------------------------------------------------------------------
 
+export const ContextFieldsSchema = z.object({
+  target: z.string().min(1).max(64).optional().describe("entity or component this memory is about"),
+  appliesWhen: z.string().max(300).optional().describe("condition under which this memory applies"),
+  rationale: z.string().max(300).optional().describe("why this claim holds (causal reason)"),
+  state: z
+    .enum(["accepted", "proposed", "rejected"])
+    .optional()
+    .describe("claim state: accepted, proposed, or rejected"),
+  polarity: z
+    .enum(["affirm", "negate"])
+    .optional()
+    .describe("polarity of a standing rule: affirm or negate"),
+  contextCues: z
+    .array(z.string().min(1).max(64))
+    .max(16)
+    .optional()
+    .describe("retrieval cues from the context"),
+})
+export type ContextFieldsInput = z.infer<typeof ContextFieldsSchema>
+
 export const SaveMemoryInputSchema = z.object({
   namespace: z
     .string()
@@ -87,6 +107,9 @@ export const SaveMemoryInputSchema = z.object({
   summary: z.string().optional().describe("optional short summary shown in lists"),
   tags: z.array(z.string()).max(32).default([]).describe("free-form tags for filtering (max 32)"),
   metadata: z.record(z.string(), z.unknown()).default({}).describe("arbitrary JSON metadata"),
+  context: ContextFieldsSchema.optional().describe(
+    "optional context fields: target, appliesWhen, rationale, state, polarity, contextCues",
+  ),
   importance: z
     .number()
     .min(0)
@@ -179,6 +202,7 @@ export const CaptureInputSchema = z.object({
 export type CaptureInput = z.input<typeof CaptureInputSchema>
 
 export const ContextInputSchema = z.object({
+  sessionId: z.string().max(200).optional().describe("session id for credit attribution"),
   namespaces: z
     .array(z.string())
     .min(1)
@@ -193,6 +217,13 @@ export const ContextInputSchema = z.object({
     .describe("max memories in the bundle (default 20)"),
   includePinned: z.boolean().default(true).describe("include pinned memories first"),
   includeRecent: z.boolean().default(true).describe("include recent important decisions/errors"),
+  recentBudget: z
+    .number()
+    .int()
+    .min(0)
+    .max(50)
+    .optional()
+    .describe("max non-pinned recent items in the bundle (default: up to maxItems)"),
 })
 export type ContextInput = z.input<typeof ContextInputSchema>
 

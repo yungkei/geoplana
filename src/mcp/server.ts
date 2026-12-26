@@ -2,7 +2,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import type { Geoplana } from "../core/geoplana.js"
+import { umpContextOf } from "../core/recall-policy.js"
 import { projectNamespace } from "../core/scope.js"
+import { UmpOpMcpSchema } from "../core/ump-service.js"
 import {
   CaptureInputSchema,
   ContextInputSchema,
@@ -200,7 +202,20 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
       // hybrid read path: prefetch the vector in the async handler; a
       // missing/failed vector degrades to lexical-only inside search
       const queryVector = await geoplana.embedQuery(args.query)
-      return json(geoplana.search.search(args, { queryVector }))
+      const hits = geoplana.search.search(args, { queryVector })
+      // expose applicability context alongside raw hits so the calling model
+      // can judge fit before applying a memory (additive top-level fields)
+      return json(
+        hits.map((h) => {
+          if (!h.memory) return h
+          const uc = umpContextOf(h.memory)
+          return {
+            ...h,
+            appliesWhen: uc.appliesWhen ?? null,
+            contextState: uc.state ?? null,
+          }
+        }),
+      )
     },
   )
 
@@ -293,6 +308,77 @@ export function createMcpServer(geoplana: Geoplana): McpServer {
         },
       })
     },
+  )
+
+  server.registerTool(
+    "memory_consolidate",
+    {
+      description:
+        "Build a bounded UMP consolidation packet (recent episode window, related existing memories, extraction rules and a batchId). " +
+        "Use it at task milestones to propose ADD/UPDATE/SUPERSEDE/NOOP operations, then submit them with memory_apply.",
+      inputSchema: {
+        sessionId: z
+          .string()
+          .optional()
+          .describe("session id to consolidate; omit with namespaces to read across namespaces"),
+        namespaces: z
+          .array(z.string())
+          .max(8)
+          .optional()
+          .describe("optional namespaces for source episodes when sessionId is omitted"),
+        windowSize: z
+          .number()
+          .int()
+          .min(1)
+          .max(30)
+          .default(12)
+          .describe("max recent message episodes in the window (default 12, max 30)"),
+      },
+      annotations: { title: "Build UMP consolidation packet", ...READ_ONLY },
+    },
+    async (args) => json(geoplana.ump.consolidate(args)),
+  )
+
+  server.registerTool(
+    "memory_apply",
+    {
+      description:
+        "Apply a UMP op batch (ADD, UPDATE, SUPERSEDE, NOOP) through the deterministic verifier. " +
+        "Never deletes data: SUPERSEDE keeps old rows, UPDATE changes metadata only. " +
+        "Idempotent by batchId: replaying the same batchId returns the original receipt.",
+      inputSchema: {
+        umpVersion: z
+          .string()
+          .regex(/^\d+\.\d+$/)
+          .describe("UMP protocol version as major.minor (current baseline 0.1, major 0)"),
+        batchId: z
+          .string()
+          .min(1)
+          .max(80)
+          .describe("unique idempotency batch id (echo the one from memory_consolidate)"),
+        ops: z
+          .array(UmpOpMcpSchema)
+          .max(64)
+          .describe(
+            "operation objects (ADD, UPDATE, SUPERSEDE, NOOP); stay within packet capabilities limits",
+          ),
+        requires: z
+          .array(z.string())
+          .max(16)
+          .optional()
+          .describe("optional feature requirements that must be supported for this whole batch"),
+      },
+      annotations: { title: "Apply verified UMP operations", ...WRITE_SAFE, idempotentHint: true },
+    },
+    async (args) =>
+      json(
+        geoplana.ump.apply({
+          umpVersion: args.umpVersion,
+          batchId: args.batchId,
+          ops: args.ops,
+          ...(args.requires ? { requires: args.requires } : {}),
+        }),
+      ),
   )
 
   return server

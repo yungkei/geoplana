@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
+import { ConfigSchema } from "../src/config.js"
 import { aiDerivedExtractor } from "../src/core/extractors.js"
 import { Geoplana } from "../src/core/geoplana.js"
 import { openMemoryDatabase } from "../src/storage/database.js"
@@ -16,7 +17,11 @@ beforeAll(() => {
 })
 
 function makeGeoplana(): Geoplana {
-  return new Geoplana(new SqliteStorage(openMemoryDatabase()))
+  // aiDerived auto-extraction is opt-in (off by default since 2026-12 noise audit)
+  return new Geoplana(
+    new SqliteStorage(openMemoryDatabase()),
+    ConfigSchema.parse({ capture: { aiDerived: true } }),
+  )
 }
 
 function assistantEpisode(content: string): Episode {

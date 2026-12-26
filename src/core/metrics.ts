@@ -35,12 +35,32 @@ const STATIC_COUNTER_EVENTS = [
   "feedback:useless",
   /** promotion gate: a durable statement reached a shared scope */
   "promote:shared",
-  /** promotion gate: a fragment stayed in the session scope */
+  /**
+   * legacy: fragment blocked from shared promotion (kept in session).
+   * Superseded by extract:blocked:fragment; kept so old metric rows still
+   * classify as counters in stats --perf.
+   */
   "promote:blocked",
   /** promotion gate: the source episode recorded no user voice (no/unknown role) */
   "promote:blocked:role",
+  /** extraction gate: an auto-extracted fragment was dropped before storage */
+  "extract:blocked:fragment",
   /** a memory past its metadata.validUntil deadline was skipped at recall */
   "recall:expired",
+  /** UMP implicit credit: injections recorded / positively used / windows ignored / cooldowns entered */
+  "recall:implicit:injected",
+  "recall:implicit:used",
+  "recall:implicit:ignored",
+  "recall:implicit:cooldown",
+  /** UMP consolidation apply outcomes and idempotency/validation counters */
+  "ump:ops:applied",
+  "ump:ops:superseded",
+  "ump:ops:updated",
+  "ump:ops:noop",
+  "ump:ops:rejected",
+  "ump:apply:batchInvalid",
+  "ump:apply:duplicateBatch",
+  "capture:extractSuppressed",
   /** an exact-duplicate save was merged into the existing memory */
   "save:merged",
   /** a save replaced an older memory (churn) */

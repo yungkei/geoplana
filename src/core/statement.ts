@@ -82,6 +82,28 @@ export function isDurableStatement(raw: string): boolean {
   return statementIssue(raw) === null
 }
 
+/**
+ * Structural fragment check WITHOUT the length floor. This is the storage
+ * gate for auto-extracted sentence-types: a broken shape (dangling end,
+ * clause overrun, code punctuation, multi-line) is noise in ANY scope, but a
+ * short complete CJK statement ("始终使用英文写注释", 9 chars) is not.
+ * statementIssue's length>=12 floor is English-biased and would over-suppress
+ * dense CJK, so the capture path uses this while promotion/scan keep the
+ * stricter statementIssue.
+ */
+export function isFragmentary(raw: string): boolean {
+  const text = cleanStatement(raw)
+  if (raw.includes("\n")) return true
+  if (DANGLING_END.test(text)) return true
+  if (SYMBOL_END.test(text)) return true
+  if (TRUNCATED_END.test(text)) return true
+  if (CLAUSE_OVERRUN.test(text)) return true
+  const words = text.match(WORD_CHAR)
+  if (!words || words.length < 4) return true
+  if (words.length / text.length < 0.5) return true
+  return false
+}
+
 /** Does the text close more parens than it opens (a cut continuation)? */
 function unbalancedParens(text: string): boolean {
   let depth = 0

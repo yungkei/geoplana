@@ -637,6 +637,39 @@ export class SqliteStorage implements Storage {
     return next
   }
 
+  mergeMemoryMetadata(id: string, patch: Record<string, unknown>): void {
+    const existing = this.getMemory(id)
+    if (!existing) return
+    this.db
+      .prepare(`UPDATE memories SET metadata = ? WHERE id = ?`)
+      .run(JSON.stringify({ ...existing.metadata, ...patch }), id)
+  }
+
+  listRecallCredits(filter: {
+    pendingSessionId?: string
+    cooling?: boolean
+    limit: number
+  }): Memory[] {
+    const clauses = ["superseded_by IS NULL"]
+    const params: unknown[] = []
+    if (filter.cooling) {
+      clauses.push("json_extract(metadata, '$.recallCredit.coolingRemaining') > 0")
+    }
+    if (filter.pendingSessionId) {
+      clauses.push("json_extract(metadata, '$.recallCredit.pendingTurns') IS NOT NULL")
+      clauses.push("json_extract(metadata, '$.recallCredit.pendingSession') = ?")
+      params.push(filter.pendingSessionId)
+    }
+    const limit = Math.min(Math.max(1, Math.floor(filter.limit)), 500)
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories WHERE ${clauses.join(" AND ")}
+         ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, limit) as MemoryRow[]
+    return rows.map(rowToMemory)
+  }
+
   deleteMemory(id: string): boolean {
     // clear FK references first: other memories may point here via superseded_by
     this.db.prepare(`UPDATE memories SET superseded_by = NULL WHERE superseded_by = ?`).run(id)

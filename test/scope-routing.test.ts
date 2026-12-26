@@ -23,7 +23,7 @@ describe("scope routing", () => {
     expect(decision.namespace).toBe("project:D:/workspace/repo")
   })
 
-  it("keeps a fragment decision in the session scope", () => {
+  it("drops a fragment decision instead of storing it in any scope", () => {
     const p = makeGeoplana()
     const result = p.capture.capture({
       namespace: "session:s1",
@@ -32,8 +32,10 @@ describe("scope routing", () => {
       content: "user: 改为复制 |",
       metadata: { projectDir: PROJECT },
     })!
-    const decision = result.extracted.find((m) => m.type === "decision")!
-    expect(decision.namespace).toBe("session:s1")
+    // a `|`-ending fragment is noise even in session scope, so it is dropped
+    // before storage rather than kept (measured: fragments crowded recall)
+    expect(result.extracted.find((m) => m.type === "decision")).toBeUndefined()
+    expect(p.storage.metricsSince(0, "extract:blocked:fragment").length).toBeGreaterThan(0)
   })
 
   it("writes a complete preference into the project scope", () => {

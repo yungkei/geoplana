@@ -15,7 +15,7 @@ export type Extractor = (episode: Episode) => SaveMemoryInput[]
  * ("改为路径无关：...") and quoted documentation. Only what the user said
  * carries durable authority.
  */
-const NON_USER_ROLES = new Set(["assistant", "tool", "system", "model"])
+const NON_USER_ROLES = new Set(["assistant", "tool", "system", "model", "synthetic"])
 
 const ROLE_PREFIX = /^(user|assistant|tool|system|model|unknown):/i
 
@@ -32,10 +32,70 @@ export function episodeRole(episode: Episode): string | undefined {
  * count as the user's: a direct capture carries no role, and refusing to
  * extract from it would silently disable the extractors.
  */
+/**
+ * Harness-injected envelopes (background task results, system reminders,
+ * slash-command wrappers) sometimes arrive in OpenCode with role "user" or
+ * "synthetic". They are host plumbing, never the user's own voice and never
+ * a human question for Q&A pairing.
+ */
+export function isHarnessEnvelope(text: string): boolean {
+  const body = text
+    .trim()
+    .replace(/^(?:user|synthetic|system|assistant|tool):\s*/i, "")
+    .trim()
+  return /^<(?:background-result|system-reminder|command-message|local-command-stdout)\b/i.test(
+    body,
+  )
+}
+
 export function isUserVoice(episode: Episode): boolean {
   const role = episodeRole(episode)
+  if (isHarnessEnvelope(episode.content)) return false
   if (!role) return true
   return !NON_USER_ROLES.has(role)
+}
+
+/** Proposal length beyond this is never trusted to blind auto-approval (no mid-sentence slicing). */
+export const APPROVAL_PROPOSAL_MAX_CHARS = 600
+
+/**
+ * Is an assistant message a status report / delivery summary rather than a
+ * decision proposal? Users reply "好" to both; treating a completion table as
+ * a decision polluted project scopes in the real store (2026-12 audit).
+ */
+export function isStatusReportProposal(text: string): boolean {
+  // unwrap the approval memory wrapper too, so report markers after it match
+  const t = text
+    .trim()
+    .replace(/^user approved the proposal:\s*/i, "")
+    .trim()
+  if (!t) return true
+  if (isHarnessEnvelope(t)) return true
+  // markdown table separator rows or leading section headings / checkmarks
+  if (/\|[\s:-]*-{2,}[\s:|-]*\|/.test(t)) return true
+  if (/^#{1,6}\s+/m.test(t) || /^[✅✔🎉✓]\s*/u.test(t)) return true
+  // completion/summary openers and delivery-list framing
+  if (
+    /^(?:全部完成|已完成|完成汇报|核实完毕|全部验证通过|验证通过|清理完成|交付清单|改动清单|总结[:：]|Summary\b|All done\b|Done[.!])/i.test(
+      t,
+    )
+  ) {
+    return true
+  }
+  if (t.includes("全部未提交") && t.includes("清单")) return true
+  return false
+}
+
+/**
+ * Pick an assistant message that can legitimately be a user-approved decision
+ * proposal, or undefined (NEVER sliced mid-sentence into a fragment).
+ */
+export function pickApprovableProposal(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const t = text.trim()
+  if (t.length < 4 || t.length > APPROVAL_PROPOSAL_MAX_CHARS) return undefined
+  if (isStatusReportProposal(t)) return undefined
+  return t
 }
 
 /**
@@ -233,7 +293,7 @@ const STRUCTURAL_APPROVAL_MAX_CHARS = 12
  * not an approval of the preceding proposal.
  */
 const STRUCTURAL_REJECT =
-  /[?？]|\bbut\b|\bhowever\b|\bwait\b|但是|不过|然而|等等?|等一下|稍等|先别|别急|停|稍后|回头|hold on/i
+  /[?？]|\bbut\b|\bhowever\b|\bwait\b|但是|不过|然而|等等?|等一下|稍等|先别|别急|停|稍后|回头|hold on|为什么|为何|怎么|怎样|什么|哪个|吗$|呢$|换个|看看|再试|重试|重跑|跑一下|试一下|截图|下一个/i
 
 /**
  * Is this user reply a structural approval of the preceding assistant
@@ -332,7 +392,9 @@ export const aiDerivedExtractor: Extractor = (episode) => {
  */
 export const qaDerivedExtractor: Extractor = (episode) => {
   if (episode.kind !== "message") return []
-  const pair = episode.metadata.qaPair as { question?: unknown; answer?: unknown } | undefined
+  const pair = episode.metadata.qaPair as
+    | { question?: unknown; answer?: unknown; questionId?: unknown }
+    | undefined
   if (!pair || typeof pair.question !== "string" || typeof pair.answer !== "string") return []
   const question = pair.question.trim()
   const answer = pair.answer.trim()
@@ -351,6 +413,7 @@ export const qaDerivedExtractor: Extractor = (episode) => {
         provenance: "qa_derived",
         confidence: 0.4,
         aiUsefulEvidence: 0,
+        ...(typeof pair.questionId === "string" ? { qaQuestionId: pair.questionId } : {}),
         ...(episode.metadata.projectDir ? { projectDir: episode.metadata.projectDir } : {}),
       },
     },

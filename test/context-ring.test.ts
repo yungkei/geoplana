@@ -221,4 +221,40 @@ describe("context ring", () => {
       storage.close()
     }
   })
+
+  // Real-store regression (2026-12-26): at limit=3 and default slots=3,
+  // reservation evicted every direct hit and returned only neighbours.
+  it("never lets ctx reservations evict direct hits at small limits", () => {
+    const { storage, insert } = makeStore()
+    try {
+      insert("p", "webhook retries use exponential backoff for every payload")
+      insert("ans1", "the release was tagged v2 and shipped at dawn")
+      insert("ans2", "the status page is hosted on a separate domain entirely")
+      for (let i = 0; i < 8; i++) {
+        insert(`d${i}`, `webhook retry policy handbook chapter ${i} with retry tables`)
+      }
+      const search = new SearchService(storage, { queryLog: false }, { contextSlots: 3 })
+
+      const one = search.search({
+        query: "webhook retry policy",
+        namespaces: ["global"],
+        limit: 1,
+        includeEpisodes: false,
+      })
+      expect(one).toHaveLength(1)
+      expect(one[0]!.branch).not.toBe("ctx")
+
+      const three = search.search({
+        query: "webhook retry policy",
+        namespaces: ["global"],
+        limit: 3,
+        includeEpisodes: false,
+      })
+      expect(three).toHaveLength(3)
+      expect(three.filter((h) => h.branch === "ctx").length).toBeLessThanOrEqual(1)
+      expect(three.filter((h) => h.branch !== "ctx").length).toBeGreaterThanOrEqual(2)
+    } finally {
+      storage.close()
+    }
+  })
 })

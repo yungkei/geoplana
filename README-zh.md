@@ -50,7 +50,7 @@
 - **基于证据的召回质量**：每次搜索都会记录查询日志（查询、完整搜索输入、评分参数快照、命中分数、扩展 provenance、带分支与 scope 标签的命中），结局会回写到找出它的那条查询命中上；`memory_stats` 输出零命中率、按查询的使用/无用率与标注覆盖率、LIKE/扩展贡献、scope 命中占比、按类型的价值统计（被读过且评为有用的决策数）、抽取与冲突消解计数、GC 活动与噪音审计（D0-D3）
 - **使用保障**：`geoplana setup` 向 agent 指令文件（AGENTS.md / CLAUDE.md）写入记忆协议，告诉它何时检索、何时保存、冲突如何处理
 - **冲突决策**：`memory_save` 发现相似记忆时返回 `conflicts` 而非静默覆盖；agent 向用户确认后调用 `memory_resolve`（keep-new / keep-old / keep-both）
-- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats`
+- **MCP 工具**：`memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats` / `memory_consolidate` / `memory_apply`
 
 ## 安装
 
@@ -200,8 +200,8 @@ geoplana rescope             # 执行
 {
   "dbPath": "~/.geoplana/geoplana.db",
   "embedding": { "provider": "none" },
-  "capture": { "maxExtractChars": 20000 },
-  "recall": { "intent": true, "expansion": true, "limit": 3 },
+  "capture": { "maxExtractChars": 20000, "extractionMode": "off", "aiDerived": false, "qaDerived": false },
+  "recall": { "intent": true, "expansion": true, "limit": 3, "ruleBudget": 1, "minCoverage": 0.2, "minBridge": 2, "implicitCredit": true },
   "optimizer": { "enabled": false, "windowDays": 30 },
   "retention": {
     "hotDays": 30,
@@ -220,6 +220,19 @@ geoplana rescope             # 执行
 | `recall.intent`   | 对召回提示做意图识别（关键词启发式，无 LLM），并对匹配的记忆类型做加权；`false` 关闭加权 |
 | `recall.expansion` | 用概念同义词与意图相关词扩展检索查询（本地，无模型）；`false` 关闭扩展                |
 | `recall.limit`    | 每次召回注入返回的记忆条数                                                            |
+| `recall.channelSeparation` | 为硬规则（`instruction`）保留独立小预算，避免规则与上下文证据互相挤占（默认 `true`） |
+| `recall.ruleBudget` | 每次召回最多注入的规则条数（默认 `1`，范围 0-5）                                      |
+| `recall.minCoverage` | 绝对证据下限：直接命中至少覆盖的查询内容词比例（默认 `0.2`，范围 0-1）；不靠与最高分的相对比例放行弱命中 |
+| `recall.minBridge` | 纯跨语言扩展命中注入所需的最低概念桥接互证数（默认 `2`，范围 1-6）          |
+| `recall.implicitCredit` | 追踪注入后是否被使用，对反复被召回却不用的情景性记忆做软冷却；规则（`instruction`/`preference`）与 pinned 永不冷却（默认 `true`） |
+| `recall.ignoreWindowTurns` | 一次注入在几个用户回合内被使用才算有效，否则记为一次忽略（默认 `1`，范围 1-10）       |
+| `recall.cooldownInjections` | 连续忽略多少次后触发冷却（默认 `3`，范围 1-20）                                     |
+| `recall.cooldownTurns` | 冷却持续多少个召回周期后恢复候选资格（默认 `5`，范围 1-50）；显式 useful 反馈立即恢复 |
+| `recall.queryContextualization` | 对含指代词的问题（"那个方案…"）用近期会话实体补全检索；明确的新话题原样检索（默认 `true`） |
+| `recall.contextWindowTurns` | 提取背景实体所参考的近期用户消息条数（默认 `4`，范围 1-10）                          |
+| `recall.maxContextTerms` | 指代类查询最多补入的背景实体词个数（默认 `6`，范围 1-16）                            |
+| `recall.sessionStartRecentLimit` | 自动 `session-start` 注入中非 pinned 近期记忆的最大条数（pinned 仍注入；默认 `5`，范围 0-20；显式调 `memory_context` 不受影响） |
+| `recall.contextFitBoost` | 已通过证据门候选之间的有界背景贴合倾斜（也决定同 `slotKey` 竞争胜者；默认 `0.15`，范围 0-0.3） |
 | `recall.notice`   | 召回命中时向 stderr 打一行提示（默认 `false`，可直观看到中间件在工作）              |
 | `optimizer.enabled` | MCP server 启动时自动跑自迭代优化器（默认关闭；`geoplana autotune` 可手动执行）       |
 | `optimizer.windowDays` | 优化器回放证据的窗口天数                                                       |
@@ -229,6 +242,9 @@ geoplana rescope             # 执行
 | `evictThreshold` | 遗忘曲线淘汰阈值（pinned 记忆永不淘汰）               |
 | `autoGc`         | MCP server 启动时自动执行 GC                          |
 | `metrics.queryLog` | 把每次搜索记录为证据（查询、namespace、带分支标签的命中），供召回质量报告使用；`false` 关闭 |
+| `capture.extractionMode` | `off`（默认）在捕获时运行确定性关键词提取器；`host` 只无损归档 episode，语义写入交给宿主模型通过 `memory_consolidate` / `memory_apply` 巩固（UMP 两工具流：模型提议 `ADD`/`UPDATE`/`SUPERSEDE`/`NOOP`，验证器检查出处存在、原文锚点子串、角色、状态与 `batchId` 幂等） |
+| `capture.aiDerived` | 可选开启（默认 `false`）：从助手发言用关键词触发词提取决策进 session。默认关闭，因为关键词同样会命中举例与叙述残句 |
+| `capture.qaDerived` | 可选开启（默认 `false`）：把用户提问与随后的助手回答配成 session 事实（仅限 user 角色、一问最多一答；系统通知不参与配对） |
 
 环境变量：`GEOPLANA_HOME`（数据目录）、`GEOPLANA_CMD`（agent shim 调用的命令路径）、`GEOPLANA_RECALL=0`（关闭 opencode 每轮自动召回；默认开启）、`GEOPLANA_DEBUG=1`（调试日志）。混合检索（选择加入）：`GEOPLANA_EMBED=1` 开启向量召回与词法池融合，`GEOPLANA_EMBED_MODEL`（默认 `bge-m3`）与 `GEOPLANA_EMBED_URL`（默认 `http://127.0.0.1:11434`）指定本地 Ollama embedding 模型与端点；端点不可用时检索自动降级为纯词法。
 

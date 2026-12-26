@@ -10,6 +10,7 @@ import { MigrateService } from "./migrate-service.js"
 import { OptimizeService } from "./optimize-service.js"
 import { RetentionService } from "./retention-service.js"
 import { SearchService } from "./search-service.js"
+import { UmpService } from "./ump-service.js"
 
 /** Facade wiring all core services. Shared by MCP / HTTP / CLI / adapters. */
 export class Geoplana {
@@ -22,6 +23,8 @@ export class Geoplana {
   readonly migrate: MigrateService
   /** self-tuning parameter optimizer (docs/SELF-TUNING.md) */
   readonly optimizer: OptimizeService
+  /** UMP two-tool consolidation + deterministic verifier */
+  readonly ump: UmpService
   /** parsed configuration (recall intent, retention, capture limits, ...) */
   readonly config: Config
   /** optional hybrid-retrieval embedder; undefined = zero-dependency default */
@@ -45,8 +48,11 @@ export class Geoplana {
       this.memories,
       undefined,
       cfg.capture.maxExtractChars,
+      cfg.capture.extractionMode,
+      { aiDerived: cfg.capture.aiDerived, qaDerived: cfg.capture.qaDerived },
     )
-    this.context = new ContextService(storage)
+    this.ump = new UmpService(storage, this.memories, cfg)
+    this.context = new ContextService(storage, cfg.recall)
     this.retention = new RetentionService(storage, cfg, join(geoplanaHome(), "backups"))
     this.migrate = new MigrateService(storage)
     this.optimizer = new OptimizeService(storage, cfg)

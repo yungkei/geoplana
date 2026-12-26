@@ -50,7 +50,7 @@ When a long coding session hits the context limit, agents compact history into a
 - **Evidence-based recall quality**: every search is logged (query, full search input, scoring-parameter snapshot, hit scores, expansion provenance, hits tagged with branch and scope), outcomes are written back onto the query hits that surfaced them, and `memory_stats` reports the zero-hit rate, per-query used/useless rates and label coverage, LIKE/expansion contribution, scope hit-share, per-type value (decisions read and rated useful), extraction and conflict-resolution outcomes, GC activity and a noise audit (D0-D3)
 - **Usage assurance**: `geoplana setup` writes a memory protocol into the agent's instructions file (AGENTS.md / CLAUDE.md) telling it when to search, when to save, and how to handle conflicts
 - **Conflict resolution**: `memory_save` returns similar existing memories as `conflicts` instead of silently overwriting; the agent asks the user, then calls `memory_resolve` (keep-new / keep-old / keep-both)
-- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats`
+- **MCP tools**: `memory_save` / `memory_search` / `memory_get` / `memory_update` / `memory_delete` / `memory_list` / `memory_capture` / `memory_context` / `memory_resolve` / `memory_feedback` / `memory_stats` / `memory_consolidate` / `memory_apply`
 
 ## Install
 
@@ -200,8 +200,8 @@ geoplana rescope             # apply
 {
   "dbPath": "~/.geoplana/geoplana.db",
   "embedding": { "provider": "none" },
-  "capture": { "maxExtractChars": 20000 },
-  "recall": { "intent": true, "expansion": true, "limit": 3 },
+  "capture": { "maxExtractChars": 20000, "extractionMode": "off", "aiDerived": false, "qaDerived": false },
+  "recall": { "intent": true, "expansion": true, "limit": 3, "ruleBudget": 1, "minCoverage": 0.2, "minBridge": 2, "implicitCredit": true },
   "optimizer": { "enabled": false, "windowDays": 30 },
   "retention": {
     "hotDays": 30,
@@ -220,6 +220,19 @@ geoplana rescope             # apply
 | `recall.intent`   | Classify each recall prompt's intent (keyword heuristics, no LLM) and soft-boost matching memory types; `false` disables the boost |
 | `recall.expansion` | Widen search queries with concept synonyms and intent-scoped terms (local, no model); `false` disables it |
 | `recall.limit`    | Memories returned per recall injection                                                 |
+| `recall.channelSeparation` | Reserve a small separate budget for hard-rule memories (`instruction`) so rules and contextual hits cannot crowd each other out (default `true`) |
+| `recall.ruleBudget` | Max `instruction` items injected per recall (default `1`, range 0-5)                  |
+| `recall.minCoverage` | Absolute evidence floor: minimum fraction of query content tokens that must appear in a direct hit (default `0.2`, range 0-1); relative rank alone never admits a weak hit |
+| `recall.minBridge` | Minimum distinct corroborating concept bridges required for expansion-only (cross-language) hits to inject (default `2`, range 1-6) |
+| `recall.implicitCredit` | Track ignored injections and cool down episodic memories (`decision`/`fact`/...) that keep getting recalled without being used; standing rules (`instruction`/`preference`) and pinned memories are never cooled (default `true`) |
+| `recall.ignoreWindowTurns` | User turns an injection has to be used before the window counts as ignored (default `1`, range 1-10) |
+| `recall.cooldownInjections` | Consecutive ignored windows before a cooldown starts (default `3`, range 1-20)        |
+| `recall.cooldownTurns` | How many recall cycles a cooled-down memory stays suppressed before becoming eligible again (default `5`, range 1-50); explicit useful feedback recovers immediately |
+| `recall.queryContextualization` | Resolve deictic prompts ("那个方案...") with recent session entities for retrieval; explicit new-topic queries pass through unchanged (default `true`) |
+| `recall.contextWindowTurns` | How many recent user messages supply context entities (default `4`, range 1-10) |
+| `recall.maxContextTerms` | Max context entity terms added to a deictic query (default `6`, range 1-16) |
+| `recall.sessionStartRecentLimit` | Max non-pinned recent items in the automatic `session-start` bundle (pinned items still included; default `5`, range 0-20; explicit `memory_context` calls are unchanged) |
+| `recall.contextFitBoost` | Bounded context-fit tilt among candidates that already passed evidence gates (also decides ties in `slotKey` competition; default `0.15`, range 0-0.3) |
 | `recall.notice`   | Print a one-line stderr notice whenever a recall surfaces memories (default `false`) |
 | `optimizer.enabled` | Run the self-tuning optimizer on MCP server start (off by default; `geoplana autotune` runs it manually) |
 | `optimizer.windowDays` | Evidence window in days the optimizer replays                             |
@@ -229,6 +242,9 @@ geoplana rescope             # apply
 | `evictThreshold` | Forgetting-curve eviction threshold (pinned memories are never evicted)          |
 | `autoGc`         | Run GC automatically when the MCP server starts                                  |
 | `metrics.queryLog` | Log every search as evidence (query, namespaces, branch-tagged hits) for the recall quality report; `false` disables it |
+| `capture.extractionMode` | `off` (default) runs deterministic keyword extractors on capture; `host` archives episodes losslessly and leaves semantic writing to host-model consolidation via `memory_consolidate` / `memory_apply` (UMP two-tool flow: model proposes `ADD`/`UPDATE`/`SUPERSEDE`/`NOOP`, deterministic verifier checks grounding, verbatim anchor substring, actor, state and idempotency by `batchId`) |
+| `capture.aiDerived` | Opt-in (`false` default): run the keyword-trigger extractor over assistant messages into session scope. Off by default because keyword triggers also match examples and narration |
+| `capture.qaDerived` | Opt-in (`false` default): pair user questions with following assistant answers into session facts (user role only, one pair per question; harness notifications never pair) |
 
 Environment variables: `GEOPLANA_HOME` (data directory), `GEOPLANA_CMD` (command path used by agent shims), `GEOPLANA_RECALL=0` (disable opencode per-turn recall; on by default), `GEOPLANA_DEBUG=1` (debug logs). Hybrid retrieval (opt-in): `GEOPLANA_EMBED=1` enables vector recall fused with the lexical pool, `GEOPLANA_EMBED_MODEL` (default `bge-m3`) and `GEOPLANA_EMBED_URL` (default `http://127.0.0.1:11434`) select the local Ollama embedding model and endpoint; with the endpoint down, search degrades to lexical-only.
 

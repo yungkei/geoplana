@@ -564,7 +564,12 @@ export class SearchService {
     if (slots <= 0) return sorted.slice(0, limit)
     const direct = sorted.filter((h) => h.branch !== "ctx")
     const ctx = sorted.filter((h) => h.branch === "ctx")
-    const ctxTake = Math.min(slots, ctx.length, limit)
+    // Small-limit guard (measured on real store 2026-12-26): reserving all
+    // 3 ctx slots at limit=3 left `direct.slice(0, 0)` — queries returned
+    // 3 adjacent non-matching memories and ZERO direct hits even when the
+    // correct fts/like hit sat at rank 1-2. Cap ctx reservation at half the
+    // limit (limit=1 -> 0 ctx, limit=3 -> <=1 ctx, limit>=6 unchanged).
+    const ctxTake = Math.min(slots, ctx.length, limit, Math.floor(limit / 2))
     const merged = [...direct.slice(0, limit - ctxTake), ...ctx.slice(0, ctxTake)]
     return merged.sort((a, b) => b.score - a.score)
   }
