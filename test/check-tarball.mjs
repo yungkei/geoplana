@@ -28,6 +28,7 @@ const REQUIRED = [
   "package/README-zh.md",
   "package/LICENSE",
   "package/server.json",
+  "package/PROTOCOL.md",
 ]
 
 // pack into a scratch directory so the repository stays clean
